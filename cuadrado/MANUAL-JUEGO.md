@@ -4,7 +4,8 @@ Recorres un laberinto a oscuras en busca de los cofres del tesoro. Lo vas descub
 tu paso, enciendes las antorchas de las paredes y te enfrentas a los enemigos que hay
 repartidos por él.
 
-**Ganas** al abrir todos los cofres, aunque queden enemigos. **Pierdes** si te quedas sin
+**Ganas** al abrir todos los cofres, aunque queden enemigos. Si hay varios mapas, pasas al
+siguiente. **Pierdes** si te quedas sin
 vida.
 
 Para cambiar el laberinto, los colores, los enemigos o la cámara, consulta el
@@ -158,12 +159,25 @@ Arriba a la derecha se va dibujando el laberinto a medida que lo descubres:
 
 Se quita con `minimapa = no`.
 
+## Varios mapas
+
+Si en `plantilla` hay una lista de laberintos, se juegan uno tras otro:
+
+- Al abrir el último cofre de un mapa, un segundo después se carga el siguiente. No hay que
+  pulsar nada.
+- En cada mapa empiezas en el centro, con la vida y la energía completas.
+- «Mapa 1 de 3» indica por cuál vas: bajo los tesoros en 3D, y en el título de la ventana en
+  2D.
+- Si pierdes, repites el mapa en el que estás, no la lista entera.
+- La «Victoria» llega al completar el último.
+
 ## Final de la partida
 
 Aparece «Victoria» o «Game Over», con dos opciones:
 
 - **1 - Continuar:** otra partida en el mismo laberinto, con la vida completa, cofres,
   comida y enemigos en sitios nuevos, el mapa a oscuras y las antorchas apagadas.
+  Si has completado una lista de mapas, vuelves al primero.
 - **2 - Cerrar programa.**
 
 En 3D también puedes pulsar los botones con el ratón. Si juegas sin cofres, se gana al

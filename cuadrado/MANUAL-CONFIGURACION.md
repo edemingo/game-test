@@ -71,9 +71,15 @@ muestra la lista de opciones.
 
 | Parámetro | Valores | Por defecto | Qué hace |
 |---|---|---|---|
-| `plantilla` | un fichero o `ninguna` | `ninguna` | Laberinto que se carga |
+| `plantilla` | uno o varios ficheros, o `ninguna` | `ninguna` | Laberintos que se juegan, en orden |
 | `bloqueados` | 0 a 2499 | 0 | Muros al azar, si no hay plantilla |
 
+- Con **varias plantillas** separadas por comas, al completar un mapa se carga el siguiente,
+  hasta terminar la lista: `plantilla = abierto1.txt, laberinto.txt`. Se puede repetir
+  alguna, y los nombres no pueden llevar comas.
+- Cada mapa puede fijar sus propios parámetros (tamaño, enemigos, cofres, colores...), y no
+  pasan al siguiente. La excepción es `vista`: vale la del primero para todos.
+- Todos los ficheros se comprueban al abrir el juego. Si alguno falta o está mal, no empieza.
 - Los muros al azar nunca dejan zonas sin acceso, y cambian cada vez que abres el juego.
 - Con plantilla, `bloqueados` no se usa. Pero si lo pides en la línea de comandos, se
   ignora la plantilla de `cuadrado.conf`.
@@ -244,6 +250,8 @@ transparente o liso. Las filas se usan así:
 |---|---|
 | Un cambio en `cuadrado.conf` no se nota | La plantilla o la línea de comandos fijan otro valor |
 | Sale un panel de 3 x 3 | No encuentra `cuadrado.conf`: ejecuta el juego desde la carpeta `cuadrado` |
+| `falta un fichero en la lista de plantillas` | Sobra una coma en `plantilla` |
+| `no tiene cofres ni enemigos` | Ese mapa no se puede completar, y no se llega al siguiente |
 | `no se puede leer la plantilla` | El nombre está mal o el fichero no está en esa carpeta |
 | `queda fuera del panel` | La plantilla tiene muros que no caben en el tamaño elegido |
 | `panel demasiado grande` | Baja `tamano-hueco` o el número de huecos |

@@ -8,8 +8,8 @@ use crate::minimapa;
 use crate::niebla::Niebla;
 use crate::personaje::{Ritmo, fotograma, fotograma_salto};
 use crate::{
-    Config, RANGO_INCLINACION, ROSA, Tablero, Teclado, atacar, centro, color_energia, color_vida,
-    dar_paso, hacia, postura, saltar,
+    Config, Mapa, RANGO_INCLINACION, ROSA, Tablero, Teclado, atacar, centro, color_energia,
+    color_vida, dar_paso, hacia, postura, saltar,
 };
 use eframe::egui::{
     self, Align2, CentralPanel, Color32, Event, FontId, Frame, Rect, RichText, Sense,
@@ -17,7 +17,6 @@ use eframe::egui::{
 };
 use minifb::Key;
 use std::collections::VecDeque;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// Huecos que se ven a lo alto al empezar en un panel grande.
@@ -33,6 +32,9 @@ const ARRANCAR: Duration = Duration::from_millis(400);
 /// Segundos que dura un salto.
 const SALTO: f32 = 0.45;
 
+/// Segundos que se anuncia el mapa al empezarlo, si hay varios.
+const ANUNCIO: f32 = 2.5;
+
 /// Salto en el aire.
 struct Salto {
     desde: [f32; 2],
@@ -41,6 +43,11 @@ struct Salto {
 }
 
 pub struct Juego {
+    /// Los que se juegan, uno tras otro, y el puesto del actual.
+    mapas: Vec<Mapa>,
+    actual: usize,
+    /// Segundos que quedan de anunciarlo.
+    anuncio: f32,
     config: Config,
     tablero: Tablero,
     /// El panel dividido en cuadros, que es por donde se mueven los personajes. En él también
@@ -83,7 +90,8 @@ pub(crate) fn orientar(tecla: Key, cuadrante: usize) -> Key {
 }
 
 impl Juego {
-    fn new(config: Config, tablero: Tablero) -> Self {
+    fn new(mapas: Vec<Mapa>) -> Self {
+        let Mapa { config, tablero } = mapas[0].clone();
         let mut fino = tablero.dividido(config.divisiones);
         let pos = fino.cuadro_central(centro(config.columnas, config.filas));
         Self {
@@ -103,6 +111,9 @@ impl Juego {
             anda_hasta: None,
             camara: None,
             escena: Escena::default(),
+            anuncio: ANUNCIO,
+            actual: 0,
+            mapas,
             config,
             tablero,
             fino,
@@ -110,13 +121,41 @@ impl Juego {
         }
     }
 
+    /// Si se acaba de ganar en un mapa y queda alguno por jugar.
+    fn queda_otro(&self) -> bool {
+        self.combate.resultado() == Some(Final::Victoria) && self.actual + 1 < self.mapas.len()
+    }
+
+    /// Cambia el mapa por el siguiente; después del último va el primero.
+    fn siguiente_mapa(&mut self) {
+        self.actual = (self.actual + 1) % self.mapas.len();
+        Mapa {
+            config: self.config,
+            tablero: self.tablero,
+        } = self.mapas[self.actual].clone();
+        self.teclado = Teclado::new(self.config.velocidad, self.config.divisiones);
+        // Puede tener otro tamaño y otra inclinación.
+        self.camara = None;
+        self.anuncio = ANUNCIO;
+        self.reiniciar();
+    }
+
+    /// Lo que toca al continuar: repetir el mapa o, si se han ganado todos, volver al primero.
+    fn continuar(&mut self) {
+        if self.mapas.len() > 1 && self.combate.resultado() == Some(Final::Victoria) {
+            self.siguiente_mapa();
+        } else {
+            self.reiniciar();
+        }
+    }
+
     /// Empieza otra partida en el mismo panel, con la cámara como estaba.
     fn reiniciar(&mut self) {
+        // Sin los cofres de la partida anterior.
+        self.fino = self.tablero.dividido(self.config.divisiones);
         let inicio = centro(self.config.columnas, self.config.filas);
         self.pos = self.fino.cuadro_central(inicio);
         self.cubo = self.fino.lugar(self.pos);
-        // Sin los cofres de la partida anterior.
-        self.fino = self.tablero.dividido(self.config.divisiones);
         self.combate = Combate::new(&self.config, &mut self.fino, self.pos);
         self.niebla = Niebla::new(self.config.vision, &self.tablero);
         self.antorchas = Antorchas::new(self.config.antorchas, &self.tablero);
@@ -167,7 +206,7 @@ impl Juego {
         if self.combate.terminada() {
             let pulsadas = self.teclado.movimientos(ahora);
             if pulsadas.contains(&Key::Key1) {
-                self.reiniciar();
+                self.continuar();
             }
             return cerrar || pulsadas.contains(&Key::Key2);
         }
@@ -332,7 +371,10 @@ impl Juego {
         let seguia = !self.combate.terminada();
         let en_el_aire = self.caida.is_some();
         (self.combate).avanzar(segundos, self.pos, en_el_aire, &self.fino);
-        if seguia && self.combate.terminada() {
+        self.anuncio = (self.anuncio - segundos).max(0.0);
+        if self.queda_otro() {
+            self.siguiente_mapa();
+        } else if seguia && self.combate.terminada() {
             self.parar();
             self.cubo = self.fino.lugar(self.pos);
         }
@@ -427,6 +469,7 @@ impl Juego {
             || self.ocupado()
             || self.combate.activo()
             || aclarando
+            || self.mapas.len() > 1 && self.anuncio > 0.0
             || !self.por_hacer.is_empty()
             || self.teclado.pendiente()
         {
@@ -523,6 +566,24 @@ impl Juego {
             let letra = FontId::proportional(16.0);
             let oro = Color32::from_rgb(0xFF, 0xD5, 0x4F);
             pintor.text(esquina, Align2::LEFT_TOP, texto, letra, oro);
+            esquina.y += 24.0;
+        }
+        if self.mapas.len() > 1 {
+            let texto = format!("Mapa {} de {}", self.actual + 1, self.mapas.len());
+            let letra = FontId::proportional(16.0);
+            pintor.text(esquina, Align2::LEFT_TOP, &texto, letra, Color32::WHITE);
+            if self.anuncio > 0.0 {
+                // En grande al empezar; el último segundo se desvanece.
+                let fuerza = self.anuncio.min(1.0);
+                let sitio = zona.center_top() + vec2(0.0, zona.height() * 0.25);
+                let letra = FontId::proportional(44.0);
+                let blanco = Color32::WHITE.gamma_multiply(fuerza);
+                let texto = pintor.layout_no_wrap(texto, letra, blanco);
+                let caja = Align2::CENTER_CENTER.anchor_size(sitio, texto.size());
+                let fondo = Color32::from_black_alpha((170.0 * fuerza) as u8);
+                pintor.rect_filled(caja.expand2(vec2(22.0, 10.0)), 8.0, fondo);
+                pintor.galley(caja.min, texto, blanco);
+            }
         }
     }
 
@@ -555,7 +616,7 @@ impl Juego {
             });
         });
         if continuar {
-            self.reiniciar();
+            self.continuar();
             ui.ctx().request_repaint();
         }
         if cerrar {
@@ -572,16 +633,12 @@ impl eframe::App for Juego {
     }
 }
 
-pub fn jugar(config: Config, tablero: Tablero) -> Result<(), String> {
-    let (_, ancho, alto) = config.tamano_px()?;
-    // Si la hoja del personaje o las texturas están mal, se avisa antes de abrir la ventana.
-    (config.personaje).hoja(Path::new(""), config.colores.cuadro)?;
-    config.textura_muros.imagen(Path::new(""))?;
-    config.textura_suelo.imagen(Path::new(""))?;
+pub(crate) fn jugar(mapas: Vec<Mapa>) -> Result<(), String> {
+    let (_, ancho, alto) = mapas[0].config.tamano_px()?;
     // En una ventana muy pequeña no se distinguiría nada.
     let tamano = [ancho.max(480) as f32, alto.max(480) as f32];
     let ventana = ViewportBuilder::default().with_inner_size(tamano);
-    let mut juego = Juego::new(config, tablero);
+    let mut juego = Juego::new(mapas);
     eframe::run_native(
         "Cuadrado",
         opciones(ventana),
@@ -614,7 +671,7 @@ mod tests {
         for (col, fila) in bloqueados {
             tablero.bloqueados[fila * columnas + col] = true;
         }
-        Juego::new(config, tablero)
+        Juego::new(vec![Mapa { config, tablero }])
     }
 
     fn pasar(ctx: &egui::Context, juego: &mut Juego, events: Vec<Event>) {
@@ -656,6 +713,58 @@ mod tests {
         }
         assert_eq!(j.cubo, [1.0, 1.0]);
         assert!(j.camino.is_empty());
+    }
+
+    #[test]
+    fn al_abrir_los_cofres_se_pasa_al_siguiente_mapa() {
+        let mapa = |columnas, filas, divisiones| {
+            let config = Config {
+                columnas,
+                filas,
+                divisiones,
+                enemigos: 0,
+                cofres: 2,
+                ..Config::default()
+            };
+            let tablero = Tablero::aleatorio(columnas, filas, 0, centro(columnas, filas));
+            Mapa { config, tablero }
+        };
+        let ctx = egui::Context::default();
+        // El segundo es más pequeño, y con otros cuadros.
+        let mut j = Juego::new(vec![mapa(15, 11, 5), mapa(5, 7, 3)]);
+        let ganar = |j: &mut Juego| {
+            j.combate.cofres.iter_mut().for_each(|c| c.abierto = true);
+            j.pos = (0, 0);
+            for _ in 0..200 {
+                pasar(&ctx, j, vec![]);
+            }
+        };
+        let pulsar = |j: &mut Juego| {
+            let uno = egui::Key::Num1;
+            pasar(&ctx, j, vec![tecla(uno, true), tecla(uno, false)]);
+        };
+        pasar(&ctx, &mut j, vec![]);
+        ganar(&mut j);
+        // Sin preguntar nada, y todo es del mapa nuevo.
+        assert_eq!((j.actual, j.combate.resultado()), (1, None));
+        assert_eq!((j.tablero.columnas, j.fino.columnas), (5, 15));
+        assert_eq!((j.pos, j.cubo), ((7, 10), [2.0, 3.0]));
+        assert_eq!((j.combate.cofres.len(), j.combate.abiertos()), (2, 0));
+        // Si se pierde, se repite este.
+        j.combate.vida = 0;
+        for _ in 0..400 {
+            pasar(&ctx, &mut j, vec![]);
+        }
+        assert_eq!(j.combate.resultado(), Some(Final::Derrota));
+        pulsar(&mut j);
+        assert_eq!((j.actual, j.combate.resultado()), (1, None));
+        // Tras el último, victoria; y al continuar, otra vez el primero.
+        ganar(&mut j);
+        assert_eq!(j.combate.resultado(), Some(Final::Victoria));
+        assert_eq!(j.actual, 1);
+        pulsar(&mut j);
+        assert_eq!((j.actual, j.combate.resultado()), (0, None));
+        assert_eq!(j.tablero.columnas, 15);
     }
 
     #[test]
@@ -959,7 +1068,10 @@ mod tests {
         let ctx = egui::Context::default();
         let mut config = juego(9, 9, &[]).config;
         config.divisiones = 5;
-        let mut j = Juego::new(config, Tablero::aleatorio(9, 9, 0, (4, 4)));
+        let mut j = Juego::new(vec![Mapa {
+            config,
+            tablero: Tablero::aleatorio(9, 9, 0, (4, 4)),
+        }]);
         assert_eq!((j.pos, j.cubo), ((22, 22), [4.0, 4.0]));
         pasar(&ctx, &mut j, vec![tecla(ArrowUp, true)]);
         pasar(&ctx, &mut j, vec![tecla(ArrowRight, true)]);

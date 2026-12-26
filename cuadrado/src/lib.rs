@@ -126,7 +126,8 @@ uso: cuadrado [OPCIONES]
                              se encienden al pasar por delante (8)
   --minimapa si|no           mapa de lo descubierto, arriba a la derecha en 3D (si)
   --bloqueados N             cantidad de huecos bloqueados (0)
-  --plantilla FICHERO        huecos bloqueados por coordenadas, en lugar de al azar
+  --plantilla FICHEROS       huecos bloqueados por coordenadas, en lugar de al azar; si
+                             son varios separados por comas, se juegan uno tras otro
                              (ninguna: no usar plantilla)
   --color COLOR              color del cuadrado
   --color-bloqueados COLOR   color de los huecos bloqueados sin textura
@@ -223,12 +224,14 @@ pub struct Config {
     pub minimapa: bool,
     /// Cantidad de huecos bloqueados.
     pub bloqueados: usize,
-    /// Fichero con las coordenadas bloqueadas; si lo hay, no se bloquea al azar.
-    pub plantilla: Option<String>,
+    /// Ficheros con las coordenadas bloqueadas, uno por mapa y en el orden en que se juegan.
+    /// Si no hay ninguno, se bloquea al azar.
+    pub plantillas: Vec<String>,
     pub colores: Colores,
 }
 
 /// Rejilla con sus huecos bloqueados.
+#[derive(Clone)]
 pub struct Tablero {
     pub columnas: usize,
     pub filas: usize,
@@ -537,7 +540,7 @@ impl Default for Config {
             antorchas: ANTORCHAS,
             minimapa: true,
             bloqueados: 0,
-            plantilla: None,
+            plantillas: Vec::new(),
             colores: COLORES_POR_DEFECTO,
         }
     }
@@ -582,8 +585,7 @@ impl Config {
                 let max = MAX_HUECOS * MAX_HUECOS - 1;
                 self.bloqueados = leer_numero(nombre, valor, 0..=max)?;
             }
-            "plantilla" if valor.is_empty() => return Err("falta el fichero de plantilla".into()),
-            "plantilla" => self.plantilla = (valor != "ninguna").then(|| valor.to_string()),
+            "plantilla" => self.plantillas = leer_plantillas(valor)?,
             "color" => self.colores.cuadro = leer_color(valor)?,
             "color-bloqueados" => self.colores.bloqueados = leer_color(valor)?,
             "color-fondo" => self.colores.fondo = leer_color(valor)?,
@@ -706,11 +708,30 @@ color-lineas = {lineas:06X}
     }
 }
 
-/// Reúne la configuración. De menos a más prioridad: valores del programa,
-/// fichero de configuración, plantilla y línea de comandos.
+/// Lee una lista de ficheros separados por comas, o "ninguna".
+fn leer_plantillas(valor: &str) -> Result<Vec<String>, String> {
+    if valor == "ninguna" {
+        return Ok(Vec::new());
+    }
+    let ficheros: Vec<String> = valor.split(',').map(|f| f.trim().to_string()).collect();
+    if ficheros.iter().any(String::is_empty) {
+        return Err(match ficheros.len() {
+            1 => "falta el fichero de plantilla".into(),
+            _ => format!("falta un fichero en la lista de plantillas: '{valor}'"),
+        });
+    }
+    if ficheros.iter().any(|f| f == "ninguna") {
+        return Err("'ninguna' no se puede mezclar con otras plantillas".into());
+    }
+    Ok(ficheros)
+}
+
+/// Reúne la configuración de un mapa, contando desde 0. De menos a más prioridad: valores
+/// del programa, fichero de configuración, plantilla de ese mapa y línea de comandos.
 fn leer_config(
     fichero: &str,
     args: &[String],
+    mapa: usize,
     cargar: impl Fn(&str) -> Result<String, String>,
 ) -> Result<Config, String> {
     let con_args = |mut config: Config| {
@@ -726,10 +747,10 @@ fn leer_config(
         .iter()
         .any(|a| a == "--bloqueados" || a.starts_with("--bloqueados="));
     if pide_azar {
-        base.plantilla = None;
+        base.plantillas.clear();
     }
     let mut config = con_args(base.clone())?;
-    if let Some(plantilla) = &config.plantilla {
+    if let Some(plantilla) = config.plantillas.get(mapa) {
         base.aplicar_plantilla(&cargar(plantilla)?)
             .map_err(|e| format!("{plantilla}, {e}"))?;
         config = con_args(base)?;
@@ -737,7 +758,7 @@ fn leer_config(
 
     // Se comprueba al final porque depende del tamaño; el hueco inicial queda libre.
     let max_bloqueados = config.columnas * config.filas - 1;
-    if config.plantilla.is_none() && config.bloqueados > max_bloqueados {
+    if config.plantillas.is_empty() && config.bloqueados > max_bloqueados {
         return Err(format!(
             "demasiados huecos bloqueados: {} (máximo {max_bloqueados} en {}x{})",
             config.bloqueados, config.columnas, config.filas
@@ -1260,39 +1281,104 @@ impl InputCallback for Receptor {
     }
 }
 
+/// Un panel de la lista que se juega, con sus parámetros.
+#[derive(Clone)]
+struct Mapa {
+    config: Config,
+    tablero: Tablero,
+}
+
+impl Mapa {
+    /// Lee el mapa que ocupa ese puesto en la lista, y comprueba que se pueda jugar.
+    fn leer(fichero: &str, args: &[String], numero: usize) -> Result<Self, String> {
+        let config = leer_config(fichero, args, numero, cargar_plantilla)?;
+        let (columnas, filas) = (config.columnas, config.filas);
+        let pos = centro(columnas, filas);
+        let nombre = config.plantillas.get(numero);
+        let tablero = match nombre {
+            None => Tablero::aleatorio(columnas, filas, config.bloqueados, pos),
+            Some(nombre) => {
+                let texto = cargar_plantilla(nombre)?;
+                let tablero = Tablero::con_plantilla(&texto, columnas, filas, pos)
+                    .map_err(|e| format!("{nombre}, {e}"))?;
+                let aislados = tablero.aislados(pos);
+                if aislados > 0 {
+                    eprintln!("aviso: {nombre} deja {aislados} huecos libres sin acceso");
+                }
+                if numero + 1 < config.plantillas.len() && config.cofres + config.enemigos == 0 {
+                    eprintln!(
+                        "aviso: {nombre} no tiene cofres ni enemigos, y no se pasará al siguiente"
+                    );
+                }
+                tablero
+            }
+        };
+        let comprobar = || {
+            config.tamano_px()?;
+            (config.personaje).hoja(Path::new(""), config.colores.cuadro)?;
+            config.textura_muros.imagen(Path::new(""))?;
+            config.textura_suelo.imagen(Path::new(""))?;
+            Ok(())
+        };
+        comprobar().map_err(|e: String| match nombre {
+            Some(nombre) => format!("{nombre}: {e}"),
+            None => e,
+        })?;
+        Ok(Self { config, tablero })
+    }
+}
+
 /// Abre la ventana del juego y no vuelve hasta que se cierra.
 pub fn jugar() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let config = leer_config(&leer_fichero(Path::new(""))?, &args, cargar_plantilla)?;
-    config.tamano_px()?;
-    let (columnas, filas) = (config.columnas, config.filas);
-    let pos = centro(columnas, filas);
-    let tablero = match &config.plantilla {
-        None => Tablero::aleatorio(columnas, filas, config.bloqueados, pos),
-        Some(fichero) => {
-            let texto = cargar_plantilla(fichero)?;
-            let tablero = Tablero::con_plantilla(&texto, columnas, filas, pos)
-                .map_err(|e| format!("{fichero}, {e}"))?;
-            let aislados = tablero.aislados(pos);
-            if aislados > 0 {
-                eprintln!("aviso: {fichero} deja {aislados} huecos libres sin acceso");
-            }
-            tablero
-        }
-    };
+    let fichero = leer_fichero(Path::new(""))?;
+    // Se leen todos ahora: si alguno está mal, mejor saberlo antes de empezar.
+    let mut mapas = vec![Mapa::leer(&fichero, &args, 0)?];
+    for numero in 1..mapas[0].config.plantillas.len() {
+        mapas.push(Mapa::leer(&fichero, &args, numero)?);
+    }
 
     // El juego no escribe texto, así que prescinde del método de entrada (ibus),
     // que puede entregar las pulsaciones con retraso.
     // SAFETY: todavía no hay más hilos que puedan leer el entorno.
     unsafe { std::env::set_var("XMODIFIERS", "@im=none") };
 
-    match config.vista {
-        Aspecto::Plano => jugar_2d(config, tablero),
-        Aspecto::Relieve => Ok(juego3d::jugar(config, tablero)?),
+    // La vista del primero vale para todos.
+    match mapas[0].config.vista {
+        Aspecto::Plano => jugar_2d(&mapas),
+        Aspecto::Relieve => Ok(juego3d::jugar(mapas)?),
     }
 }
 
-fn jugar_2d(config: Config, tablero: Tablero) -> Result<(), Box<dyn std::error::Error>> {
+/// Juega los mapas uno tras otro, y vuelve a empezar tras el último si se quiere continuar.
+fn jugar_2d(mapas: &[Mapa]) -> Result<(), Box<dyn std::error::Error>> {
+    let abrir = |ancho, alto| {
+        let mut ventana = Window::new("Cuadrado", ancho, alto, WindowOptions::default())?;
+        ventana.set_target_fps(60);
+        Ok::<_, minifb::Error>(ventana)
+    };
+    let (_, mut ancho, mut alto) = mapas[0].config.tamano_px()?;
+    let mut ventana = abrir(ancho, alto)?;
+    let mut numero = 0;
+    while jugar_mapa_2d(&mut ventana, &mapas[numero], numero, mapas.len())? {
+        numero = (numero + 1) % mapas.len();
+        // Esta ventana no puede cambiar de tamaño: si hace falta otro, se abre una nueva.
+        let (_, w, h) = mapas[numero].config.tamano_px()?;
+        if (w, h) != (ancho, alto) {
+            ventana = abrir(w, h)?;
+            (ancho, alto) = (w, h);
+        }
+    }
+    Ok(())
+}
+
+/// Juega un mapa. Devuelve si hay que pasar al siguiente; si no, se cierra el juego.
+fn jugar_mapa_2d(
+    ventana: &mut Window,
+    Mapa { config, tablero }: &Mapa,
+    numero: usize,
+    total: usize,
+) -> Result<bool, Box<dyn std::error::Error>> {
     let (hueco, ancho, alto) = config.tamano_px()?;
     // Los muros y la luz van por huecos, y los personajes, por cuadros.
     let mut fino = tablero.dividido(config.divisiones);
@@ -1301,9 +1387,6 @@ fn jugar_2d(config: Config, tablero: Tablero) -> Result<(), Box<dyn std::error::
     let mut mirada = Key::Down;
     let hoja = (config.personaje).hoja(Path::new(""), config.colores.cuadro)?;
     let colores = &config.colores;
-
-    let mut ventana = Window::new("Cuadrado", ancho, alto, WindowOptions::default())?;
-    ventana.set_target_fps(60);
 
     let teclado = Rc::new(RefCell::new(Teclado::new(
         config.velocidad,
@@ -1316,9 +1399,9 @@ fn jugar_2d(config: Config, tablero: Tablero) -> Result<(), Box<dyn std::error::
     let hoja_enemigos = Combate::hoja()?;
     let muro = config.textura_muros.imagen_2d(hueco)?;
     let suelo = config.textura_suelo.imagen_2d(hueco)?;
-    let mut combate = Combate::new(&config, &mut fino, pos);
-    let mut niebla = Niebla::new(config.vision, &tablero);
-    let mut antorchas = Antorchas::new(config.antorchas, &tablero);
+    let mut combate = Combate::new(config, &mut fino, pos);
+    let mut niebla = Niebla::new(config.vision, tablero);
+    let mut antorchas = Antorchas::new(config.antorchas, tablero);
     let mut titulo = String::new();
     let mut dibujada = None;
     let mut combinacion = Combinacion::default();
@@ -1344,16 +1427,23 @@ fn jugar_2d(config: Config, tablero: Tablero) -> Result<(), Box<dyn std::error::
                 por_hacer.clear();
                 accion = None;
             }
+            let ganada = total > 1 && combate.resultado() == Some(combate::Final::Victoria);
+            if ganada && numero + 1 < total {
+                return Ok(true);
+            }
             let pulsadas = teclado.borrow_mut().movimientos(ahora);
             if pulsadas.contains(&Key::Key2) {
                 break;
             }
             if pulsadas.contains(&Key::Key1) {
+                if ganada {
+                    return Ok(true);
+                }
                 (pos, mirada) = (inicio, Key::Down);
                 fino = tablero.dividido(config.divisiones);
-                combate = Combate::new(&config, &mut fino, pos);
-                niebla = Niebla::new(config.vision, &tablero);
-                antorchas = Antorchas::new(config.antorchas, &tablero);
+                combate = Combate::new(config, &mut fino, pos);
+                niebla = Niebla::new(config.vision, tablero);
+                antorchas = Antorchas::new(config.antorchas, tablero);
                 combinacion = Combinacion::default();
             }
         }
@@ -1404,8 +1494,8 @@ fn jugar_2d(config: Config, tablero: Tablero) -> Result<(), Box<dyn std::error::
             (sitio, onda.fotograma, onda.octavos)
         });
         let en_hueco = fino.hueco(pos);
-        let otra_encendida = antorchas.pasar(en_hueco, &tablero, &mut niebla);
-        if niebla.mirar(en_hueco, &tablero) || otra_encendida {
+        let otra_encendida = antorchas.pasar(en_hueco, tablero, &mut niebla);
+        if niebla.mirar(en_hueco, tablero) || otra_encendida {
             dibujada = None;
         }
         // Los muertos van primero, para que no tapen a nadie.
@@ -1437,7 +1527,7 @@ fn jugar_2d(config: Config, tablero: Tablero) -> Result<(), Box<dyn std::error::
             dibujar(
                 &mut buffer,
                 hueco,
-                &tablero,
+                tablero,
                 n,
                 cuadrado,
                 colores,
@@ -1507,6 +1597,9 @@ fn jugar_2d(config: Config, tablero: Tablero) -> Result<(), Box<dyn std::error::
             ),
             None => {
                 let mut texto = String::from("Cuadrado");
+                if total > 1 {
+                    texto += &format!(" - Mapa {} de {total}", numero + 1);
+                }
                 if config.enemigos > 0 {
                     let (vida, vivos) = (combate.vida, combate.vivos());
                     texto += &format!(" - Vida {vida} de {VIDA_JUGADOR} - Enemigos: {vivos}");
@@ -1524,7 +1617,7 @@ fn jugar_2d(config: Config, tablero: Tablero) -> Result<(), Box<dyn std::error::
         }
         ventana.update_with_buffer(&buffer, ancho, alto)?;
     }
-    Ok(())
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -1541,7 +1634,7 @@ mod tests {
 
     fn con_laberinto(fichero: &str, plantilla: &str, args: &[&str]) -> Result<Config, String> {
         let args: Vec<_> = args.iter().map(|a| a.to_string()).collect();
-        leer_config(fichero, &args, |_| Ok(plantilla.to_string()))
+        leer_config(fichero, &args, 0, |_| Ok(plantilla.to_string()))
     }
 
     #[test]
@@ -2026,20 +2119,52 @@ mod tests {
     fn elige_entre_plantilla_y_azar() {
         let plantilla = |args: &[&str]| {
             let fichero = "plantilla = a.txt\nbloqueados = 9\n"; // 9 no cabe en 3x3
-            config_con(fichero, args).map(|c| c.plantilla)
+            config_con(fichero, args).map(|c| c.plantillas)
         };
-        assert_eq!(plantilla(&[]), Ok(Some("a.txt".into())));
+        assert_eq!(plantilla(&[]), Ok(vec!["a.txt".into()]));
         assert_eq!(
             plantilla(&["--plantilla", "b.txt"]),
-            Ok(Some("b.txt".into()))
+            Ok(vec!["b.txt".into()])
         );
-        assert_eq!(plantilla(&["--bloqueados", "2"]), Ok(None));
+        assert_eq!(plantilla(&["--bloqueados", "2"]), Ok(vec![]));
         assert_eq!(
             plantilla(&["--plantilla", "ninguna", "--bloqueados=2"]),
-            Ok(None)
+            Ok(vec![])
         );
         assert!(plantilla(&["--plantilla", "ninguna"]).is_err());
-        assert!(plantilla(&["--plantilla="]).is_err());
+        for mala in ["", ",", "a.txt,", "a.txt,,b.txt", "a.txt, ninguna"] {
+            assert!(plantilla(&["--plantilla", mala]).is_err(), "{mala}");
+        }
+    }
+
+    #[test]
+    fn cada_mapa_de_la_lista_lleva_sus_parametros() {
+        let fichero = "horizontales = 9\nvelocidad = 5\nplantilla = a.txt , mi mapa.txt,c.txt\n";
+        let cargar = |f: &str| {
+            Ok(match f {
+                "a.txt" => "horizontales = 7\nvelocidad = 20\n1,1\n",
+                "mi mapa.txt" => "verticales = 5\n2,1\n",
+                "c.txt" => "nada = 1\n",
+                _ => return Err(format!("no existe {f}")),
+            }
+            .to_string())
+        };
+        let leer = |args: &[&str], mapa| {
+            let args: Vec<_> = args.iter().map(|a| a.to_string()).collect();
+            leer_config(fichero, &args, mapa, cargar)
+        };
+        let ver = |args: &[&str], mapa| {
+            let c = leer(args, mapa).unwrap();
+            assert_eq!(c.plantillas.len(), 3);
+            (c.columnas, c.filas, c.velocidad)
+        };
+        assert_eq!(ver(&[], 0), (7, 3, 20.0));
+        // Lo que fija un mapa no pasa al siguiente.
+        assert_eq!(ver(&[], 1), (9, 5, 5.0));
+        assert_eq!(ver(&["--velocidad", "30"], 0), (7, 3, 30.0));
+        assert_eq!(ver(&["--velocidad", "30"], 1), (9, 5, 30.0));
+        let error = leer(&[], 2).unwrap_err();
+        assert!(error.starts_with("c.txt, línea 1: "), "{error}");
     }
 
     #[test]
