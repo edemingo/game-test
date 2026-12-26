@@ -1,0 +1,10 @@
+# Solo se guardan el juego, el editor y los ficheros del repositorio.
+/*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/cuadrado/
+!/laberinto/
+
+# Lo que genera cargo al compilar.
+target/

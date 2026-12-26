@@ -1,0 +1,785 @@
+//! Enemigos, vida de cada uno y final de la partida.
+
+use crate::accion::{Accion, Tipo};
+use crate::personaje::{Personaje, Ritmo, fotograma, fotograma_caida};
+use crate::{
+    CUERPO, Config, Hueco, ROSA, Tablero, alcanza, atacar, avanzar, largo, postura, rumbo,
+};
+use image::RgbaImage;
+use minifb::Key;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+use std::hash::{BuildHasher, RandomState};
+use std::path::Path;
+
+pub const VIDA_JUGADOR: u32 = 100;
+pub const VIDA_ENEMIGO: u32 = 50;
+/// Energía con la barra llena, que es como se empieza.
+pub const ENERGIA: f32 = 100.0;
+/// Lo que quita un golpe del personaje, y lo que quita uno de un enemigo.
+const DANO_GOLPE: u32 = 10;
+const DANO_ENEMIGO: u32 = 5;
+/// Segundos que tarda en desaparecer un enemigo muerto.
+const DESAPARECE: f32 = 3.0;
+/// Huecos de camino a los que un enemigo descubre al personaje.
+const DESCUBRE: f32 = 8.0;
+/// Huecos de camino que se dejan libres alrededor del personaje al empezar, si caben.
+const DISTANCIA_INICIAL: f32 = 6.0;
+/// Distancia en huecos a la que un enemigo deja de acercarse.
+const JUNTO: f32 = 1.0;
+/// Segundos que tarda un enemigo en avanzar un hueco, en golpear al llegar junto al
+/// personaje y en volver a golpear.
+const PASO: f32 = 0.4;
+const AL_LLEGAR: f32 = 0.3;
+const ENTRE_GOLPES: f32 = 0.8;
+/// Segundos que parpadea quien recibe un golpe.
+const PARPADEO: f32 = 0.4;
+
+/// Segundos entre la caída del último enemigo y el mensaje, para que se vea caer.
+const CELEBRAR: f32 = 1.0;
+
+/// Cómo ha acabado la partida.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Final {
+    Victoria,
+    Derrota,
+}
+
+impl Final {
+    pub fn titulo(self) -> &'static str {
+        match self {
+            Final::Victoria => "Victoria",
+            Final::Derrota => "Game Over",
+        }
+    }
+
+    pub fn color(self) -> u32 {
+        match self {
+            Final::Victoria => 0x66BB6A,
+            Final::Derrota => 0xE53935,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Estado {
+    Quieto,
+    /// Desde qué cuadro viene, los segundos que lleva y los que tarda.
+    Andando(Hueco, f32, f32),
+    /// Si el golpe ya ha llegado a su destino.
+    Golpeando(Accion, bool),
+    Muerto(f32),
+}
+
+#[derive(Clone)]
+pub struct Enemigo {
+    pub pos: Hueco,
+    pub vida: u32,
+    pub mirada: Key,
+    estado: Estado,
+    espera: f32,
+    /// Si es uno de los que atacan, también entre un golpe y el siguiente.
+    turno: bool,
+    /// Segundos que lleva andando sin pararse.
+    anda: f32,
+    parpadeo: f32,
+    /// Si ya le ha dado el ataque en curso: cada ataque hace daño una sola vez.
+    tocado: bool,
+}
+
+impl Enemigo {
+    fn new(pos: Hueco) -> Self {
+        Self {
+            pos,
+            vida: VIDA_ENEMIGO,
+            mirada: Key::Down,
+            estado: Estado::Quieto,
+            espera: AL_LLEGAR,
+            turno: false,
+            anda: 0.0,
+            parpadeo: 0.0,
+            tocado: false,
+        }
+    }
+
+    pub fn vivo(&self) -> bool {
+        self.vida > 0
+    }
+
+    pub fn visible(&self) -> bool {
+        encendido(self.parpadeo)
+    }
+
+    /// Dónde se ve, en cuadros, entre uno y otro mientras anda.
+    pub fn sitio(&self) -> [f32; 2] {
+        let hasta = [self.pos.0 as f32, self.pos.1 as f32];
+        match self.estado {
+            Estado::Andando(desde, segundos, tarda) => {
+                let desde = [desde.0 as f32, desde.1 as f32];
+                let parte = (segundos / tarda).min(1.0);
+                std::array::from_fn(|i| desde[i] + (hasta[i] - desde[i]) * parte)
+            }
+            _ => hasta,
+        }
+    }
+
+    /// Fotograma, según hacia dónde se le ve mirar en la pantalla.
+    pub fn fotograma(&self, mirada: Key, reloj: f32) -> (usize, usize) {
+        let mirada = postura(mirada);
+        match &self.estado {
+            // Un golpe recibido se le nota si no está haciendo otra cosa.
+            Estado::Quieto if self.parpadeo > 0.0 => fotograma_caida(mirada, 0.0),
+            Estado::Quieto => fotograma(mirada, Ritmo::Quieto, reloj),
+            Estado::Andando(..) => fotograma(mirada, Ritmo::Andando, self.anda),
+            Estado::Golpeando(accion, _) => accion.fotograma(mirada),
+            Estado::Muerto(segundos) => fotograma_caida(mirada, *segundos),
+        }
+    }
+}
+
+/// Alterna rápido entre verse y no verse.
+fn encendido(parpadeo: f32) -> bool {
+    ((parpadeo / 0.08) as usize).is_multiple_of(2)
+}
+
+pub struct Combate {
+    pub vida: u32,
+    pub energia: f32,
+    /// Energía que gasta cada onda, y la que se recupera por segundo.
+    coste_onda: f32,
+    recarga: f32,
+    pub enemigos: Vec<Enemigo>,
+    /// Los que pueden atacar a la vez; los demás esperan a que uno muera o se quede lejos.
+    atacantes: usize,
+    parpadeo: f32,
+    /// Segundos de partida, y los que han pasado desde que se acabó.
+    pub reloj: f32,
+    caido: f32,
+    /// Si ha habido enemigos: sin ellos no hay a quién ganar.
+    con_enemigos: bool,
+    /// Segundos que lleva sin que quede ninguno vivo.
+    ganando: f32,
+    /// Lo que hay que andar desde cada cuadro hasta el personaje, y dónde estaba.
+    camino: Option<(Hueco, Vec<u32>)>,
+}
+
+impl Combate {
+    /// Reparte los enemigos al azar por los huecos a los que se puede llegar andando,
+    /// lejos del personaje si hay sitio.
+    pub fn new(config: &Config, tablero: &Tablero, inicio: Hueco) -> Self {
+        let camino = distancias(tablero, inicio, f32::INFINITY);
+        // Cada uno empieza en el centro de un hueco del panel.
+        let mut huecos: Vec<usize> = (0..camino.len())
+            .filter(|&i| {
+                let cuadro = (i % tablero.columnas, i / tablero.columnas);
+                let centrado = tablero.cuadro_central(tablero.hueco(cuadro)) == cuadro;
+                centrado && camino[i] != u32::MAX && camino[i] > 0
+            })
+            .collect();
+        let azar = RandomState::new();
+        huecos.sort_by_cached_key(|&i| {
+            // Los que quedan cerca van al final, de más lejos a más cerca.
+            let falta = coste(DISTANCIA_INICIAL, tablero).saturating_sub(camino[i]);
+            (falta, azar.hash_one(i))
+        });
+        if huecos.len() < config.enemigos {
+            eprintln!(
+                "aviso: solo caben {} enemigos de {}",
+                huecos.len(),
+                config.enemigos
+            );
+        }
+        let lugar = |i: &usize| (i % tablero.columnas, i / tablero.columnas);
+        let elegidos = huecos.iter().take(config.enemigos).map(lugar);
+        Self {
+            vida: VIDA_JUGADOR,
+            energia: ENERGIA,
+            coste_onda: config.coste_onda as f32,
+            recarga: config.recarga_energia as f32,
+            enemigos: elegidos.map(Enemigo::new).collect(),
+            atacantes: config.atacantes,
+            parpadeo: 0.0,
+            reloj: 0.0,
+            caido: 0.0,
+            con_enemigos: config.enemigos > 0 && !huecos.is_empty(),
+            ganando: 0.0,
+            camino: None,
+        }
+    }
+
+    /// Hoja de fotogramas de los enemigos.
+    pub fn hoja() -> Result<RgbaImage, String> {
+        let hoja = Personaje::Zombi.hoja(Path::new(""), 0)?;
+        hoja.ok_or_else(|| "los enemigos no tienen dibujos".into())
+    }
+
+    /// Cómo ha acabado la partida, si ha acabado.
+    pub fn resultado(&self) -> Option<Final> {
+        if self.vida == 0 {
+            Some(Final::Derrota)
+        } else if self.con_enemigos && self.ganando >= CELEBRAR {
+            Some(Final::Victoria)
+        } else {
+            None
+        }
+    }
+
+    pub fn terminada(&self) -> bool {
+        self.resultado().is_some()
+    }
+
+    pub fn vivos(&self) -> usize {
+        self.enemigos.iter().filter(|e| e.vivo()).count()
+    }
+
+    /// Si un enemigo vivo no deja ir de un cuadro a otro; los muertos no estorban.
+    pub fn estorba(&self, desde: Hueco, hasta: Hueco, tablero: &Tablero) -> bool {
+        (self.enemigos.iter()).any(|e| e.vivo() && choca(desde, hasta, e.pos, tablero))
+    }
+
+    /// Si se ve al personaje, que parpadea al recibir un golpe.
+    pub fn visible(&self) -> bool {
+        encendido(self.parpadeo)
+    }
+
+    /// Fotograma del personaje al quedarse sin vida.
+    pub fn caida(&self, mirada: Key) -> Option<(usize, usize)> {
+        (self.vida == 0).then(|| fotograma_caida(mirada, self.caido))
+    }
+
+    /// Si algo se mueve y hay que seguir repintando.
+    pub fn activo(&self) -> bool {
+        let quieto = |e: &Enemigo| matches!(e.estado, Estado::Quieto) && e.parpadeo <= 0.0;
+        self.parpadeo > 0.0
+            || self.vida == 0 && self.caido < 1.0
+            || self.vida > 0 && self.recarga > 0.0 && self.energia < ENERGIA
+            || !self.enemigos.iter().all(quieto)
+    }
+
+    /// Si queda energía para una onda.
+    pub fn puede_onda(&self) -> bool {
+        // Con margen para los redondeos.
+        self.energia + 0.001 >= self.coste_onda
+    }
+
+    /// Gasta la energía de una onda. Devuelve si había bastante.
+    pub fn gastar_onda(&mut self) -> bool {
+        let puede = self.puede_onda();
+        if puede {
+            self.energia = (self.energia - self.coste_onda).max(0.0);
+        }
+        puede
+    }
+
+    /// Avisa de que el personaje empieza otro ataque.
+    pub fn nuevo_ataque(&mut self) {
+        for enemigo in &mut self.enemigos {
+            enemigo.tocado = false;
+        }
+    }
+
+    /// Hace daño a los enemigos a los que llega en este momento el ataque.
+    pub fn golpear(&mut self, accion: &Accion, pos: Hueco, mirada: Key, tablero: &Tablero) {
+        let Some(llega) = accion.llega() else {
+            return;
+        };
+        for enemigo in &mut self.enemigos {
+            if !enemigo.vivo()
+                || enemigo.tocado
+                || !alcanza(pos, mirada, llega, enemigo.pos, tablero)
+            {
+                continue;
+            }
+            enemigo.tocado = true;
+            enemigo.parpadeo = PARPADEO;
+            enemigo.vida = match accion.tipo {
+                // La onda quita toda la vida.
+                Tipo::Poder => 0,
+                Tipo::Punos | Tipo::Patada => enemigo.vida.saturating_sub(DANO_GOLPE),
+            };
+            if enemigo.vida == 0 {
+                enemigo.estado = Estado::Muerto(0.0);
+            }
+        }
+    }
+
+    /// Deja pasar el tiempo: los enemigos persiguen al personaje y lo golpean. En el
+    /// aire no lo alcanzan.
+    pub fn avanzar(&mut self, segundos: f32, jugador: Hueco, en_el_aire: bool, tablero: &Tablero) {
+        self.reloj += segundos;
+        self.parpadeo = (self.parpadeo - segundos).max(0.0);
+        if self.vida == 0 {
+            self.caido += segundos;
+            return;
+        }
+        self.energia = (self.energia + self.recarga * segundos).min(ENERGIA);
+        for enemigo in &mut self.enemigos {
+            enemigo.parpadeo = (enemigo.parpadeo - segundos).max(0.0);
+            if let Estado::Muerto(lleva) = &mut enemigo.estado {
+                *lleva += segundos;
+            }
+        }
+        self.enemigos
+            .retain(|e| !matches!(e.estado, Estado::Muerto(lleva) if lleva >= DESAPARECE));
+
+        if self.vivos() == 0 {
+            self.ganando += segundos;
+            return;
+        }
+        let camino = match self.camino.take() {
+            Some((desde, camino)) if desde == jugador => camino,
+            _ => distancias(tablero, jugador, DESCUBRE),
+        };
+        for i in 0..self.enemigos.len() {
+            let enemigo = &mut self.enemigos[i];
+            // Tiempo que le sobra de un paso para el siguiente.
+            let mut sobra = 0.0;
+            match &mut enemigo.estado {
+                Estado::Muerto(_) => continue,
+                Estado::Andando(_, lleva, tarda) => {
+                    *lleva += segundos;
+                    enemigo.anda += segundos;
+                    if *lleva < *tarda {
+                        continue;
+                    }
+                    sobra = *lleva - *tarda;
+                    enemigo.estado = Estado::Quieto;
+                }
+                Estado::Golpeando(accion, dado) => {
+                    let fin = accion.pasar(segundos);
+                    if !*dado && accion.a_medias() {
+                        *dado = true;
+                        if !en_el_aire && a_tiro(enemigo.pos, enemigo.mirada, jugador, tablero) {
+                            self.vida = self.vida.saturating_sub(DANO_ENEMIGO);
+                            self.parpadeo = PARPADEO;
+                        }
+                    }
+                    if !fin {
+                        continue;
+                    }
+                    enemigo.estado = Estado::Quieto;
+                    enemigo.espera = ENTRE_GOLPES;
+                }
+                Estado::Quieto => enemigo.espera -= segundos,
+            }
+            self.decidir(i, sobra, jugador, &camino, tablero);
+            let enemigo = &mut self.enemigos[i];
+            if !matches!(enemigo.estado, Estado::Andando(..)) {
+                enemigo.anda = 0.0;
+            }
+        }
+        self.camino = Some((jugador, camino));
+    }
+
+    /// Elige qué hace un enemigo que está quieto: golpear, acercarse o esperar.
+    fn decidir(&mut self, i: usize, sobra: f32, jugador: Hueco, camino: &[u32], tablero: &Tablero) {
+        let distancia = |(col, fila): Hueco| camino[fila * tablero.columnas + col];
+        let pos = self.enemigos[i].pos;
+        if distancia(pos) == u32::MAX {
+            self.enemigos[i].turno = false;
+            return; // no lo ha descubierto
+        }
+        let hacia = rumbo(pos, jugador);
+        let atacantes = (self.enemigos.iter())
+            .filter(|e| e.vivo() && e.turno)
+            .count();
+        let enemigo = &mut self.enemigos[i];
+        if a_tiro(pos, hacia, jugador, tablero) {
+            enemigo.mirada = hacia;
+            if !enemigo.turno && atacantes < self.atacantes {
+                enemigo.turno = true;
+                enemigo.espera = enemigo.espera.max(AL_LLEGAR);
+            }
+            if enemigo.turno && enemigo.espera <= 0.0 {
+                enemigo.estado = Estado::Golpeando(Accion::new(Tipo::Punos, 1.0), false);
+                return;
+            }
+            if tablero.distancia(pos, jugador) <= JUNTO {
+                return;
+            }
+        } else {
+            // La cuenta para golpear empieza al llegar a su lado.
+            enemigo.turno = false;
+            enemigo.espera = enemigo.espera.max(AL_LLEGAR);
+        }
+        let paso = (ROSA.into_iter())
+            .filter_map(|k| Some((k, avanzar(pos, k, 1, tablero)?)))
+            .filter(|(_, vecino)| distancia(*vecino) < distancia(pos))
+            .filter(|(_, vecino)| !choca(pos, *vecino, jugador, tablero))
+            .filter(|(_, vecino)| {
+                let mut otros = self.enemigos.iter().enumerate();
+                !otros.any(|(j, e)| j != i && e.vivo() && choca(pos, *vecino, e.pos, tablero))
+            })
+            .min_by_key(|(_, vecino)| distancia(*vecino));
+        if let Some((hacia, vecino)) = paso {
+            let tarda = PASO * largo(hacia) / tablero.divisiones as f32;
+            let enemigo = &mut self.enemigos[i];
+            enemigo.mirada = hacia;
+            enemigo.estado = Estado::Andando(pos, sobra, tarda);
+            enemigo.pos = vecino;
+        }
+    }
+}
+
+/// Si al ir de un cuadro a otro se echa encima de alguien. Alejarse siempre se puede.
+fn choca(desde: Hueco, hasta: Hueco, otro: Hueco, tablero: &Tablero) -> bool {
+    let queda = tablero.distancia(hasta, otro);
+    queda < CUERPO && queda <= tablero.distancia(desde, otro)
+}
+
+/// Si un enemigo le daría al personaje con un golpe.
+fn a_tiro(pos: Hueco, mirada: Key, jugador: Hueco, tablero: &Tablero) -> bool {
+    let llega = atacar(Tipo::Punos, pos, mirada, tablero).alcance;
+    alcanza(pos, mirada, llega, jugador, tablero)
+}
+
+/// Lo que cuesta andar un cuadro: en diagonal, más.
+fn coste_paso(direccion: Key) -> u32 {
+    (largo(direccion) * 10.0) as u32
+}
+
+/// Lo que cuesta andar unos huecos en línea recta.
+fn coste(huecos: f32, tablero: &Tablero) -> u32 {
+    (huecos * tablero.divisiones as f32 * coste_paso(Key::Up) as f32) as u32
+}
+
+/// Lo que cuesta andar desde `inicio` hasta cada cuadro, o `u32::MAX` si no se llega o
+/// está a más de `maximo` huecos.
+fn distancias(tablero: &Tablero, inicio: Hueco, maximo: f32) -> Vec<u32> {
+    let indice = |(col, fila): Hueco| fila * tablero.columnas + col;
+    let maximo = coste(maximo, tablero);
+    let mut camino = vec![u32::MAX; tablero.columnas * tablero.filas];
+    camino[indice(inicio)] = 0;
+    let mut pendientes = BinaryHeap::from([Reverse((0, inicio))]);
+    while let Some(Reverse((lleva, hueco))) = pendientes.pop() {
+        if lleva > camino[indice(hueco)] {
+            continue; // ya se ha encontrado un camino mejor
+        }
+        for k in ROSA {
+            let Some(vecino) = avanzar(hueco, k, 1, tablero) else {
+                continue;
+            };
+            let i = indice(vecino);
+            // Pegarse a los muros sale más caro: es mejor ir por el medio.
+            let orilla = tablero.orilla.get(i).copied().unwrap_or(false);
+            let paso = coste_paso(k);
+            let total = lleva + if orilla { paso * 3 / 2 } else { paso };
+            if total <= maximo && total < camino[i] {
+                camino[i] = total;
+                pendientes.push(Reverse((total, vecino)));
+            }
+        }
+    }
+    camino
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DT: f32 = 0.02;
+
+    fn campo(columnas: usize, filas: usize, enemigos: &[Hueco]) -> (Combate, Tablero) {
+        let tablero = Tablero::aleatorio(columnas, filas, 0, (0, 0));
+        let config = Config {
+            enemigos: 0,
+            ..Config::default()
+        };
+        let mut combate = Combate::new(&config, &tablero, (0, 0));
+        combate.con_enemigos = !enemigos.is_empty();
+        combate.enemigos = enemigos.iter().copied().map(Enemigo::new).collect();
+        (combate, tablero)
+    }
+
+    /// Un ataque completo hacia la derecha.
+    fn atacar(c: &mut Combate, t: &Tablero, tipo: Tipo, pos: Hueco) {
+        let mut accion = crate::atacar(tipo, pos, Key::Right, t);
+        c.nuevo_ataque();
+        loop {
+            let fin = accion.pasar(DT);
+            c.golpear(&accion, pos, Key::Right, t);
+            if fin {
+                return;
+            }
+        }
+    }
+
+    fn vidas(c: &Combate) -> Vec<u32> {
+        c.enemigos.iter().map(|e| e.vida).collect()
+    }
+
+    #[test]
+    fn aparecen_los_pedidos_lejos_y_en_huecos_distintos() {
+        let inicio = (10, 10);
+        for _ in 0..30 {
+            let tablero = Tablero::aleatorio(20, 20, 100, inicio);
+            let config = Config::default();
+            assert_eq!(config.enemigos, 5);
+            let c = Combate::new(&config, &tablero, inicio);
+            let camino = distancias(&tablero, inicio, f32::INFINITY);
+            let mut huecos: Vec<_> = c.enemigos.iter().map(|e| e.pos).collect();
+            for (col, fila) in &huecos {
+                assert!(!tablero.bloqueado((*col, *fila)));
+                assert!(camino[fila * 20 + col] >= coste(DISTANCIA_INICIAL, &tablero));
+            }
+            huecos.sort();
+            huecos.dedup();
+            assert_eq!(huecos.len(), 5);
+        }
+        // Si no caben, aparecen los que se pueda y nunca encima del personaje.
+        let tablero = Tablero::aleatorio(2, 1, 0, (0, 0));
+        let c = Combate::new(&Config::default(), &tablero, (0, 0));
+        assert_eq!(c.enemigos.len(), 1);
+        assert_eq!(c.enemigos[0].pos, (1, 0));
+    }
+
+    #[test]
+    fn un_golpe_quita_diez_solo_en_el_hueco_siguiente() {
+        let (mut c, t) = campo(9, 1, &[(1, 0), (2, 0)]);
+        atacar(&mut c, &t, Tipo::Punos, (0, 0));
+        assert_eq!(vidas(&c), [40, 50]);
+        for _ in 0..3 {
+            atacar(&mut c, &t, Tipo::Patada, (0, 0));
+        }
+        assert!(c.enemigos[0].vivo() && c.estorba((0, 0), (1, 0), &t));
+        atacar(&mut c, &t, Tipo::Punos, (0, 0));
+        assert_eq!((vidas(&c), c.vivos()), (vec![0, 50], 1));
+        assert!(!c.estorba((0, 0), (1, 0), &t), "un muerto no corta el paso");
+    }
+
+    #[test]
+    fn la_onda_mata_hasta_cuatro_huecos_y_no_cruza_muros() {
+        let (mut c, mut t) = campo(9, 1, &[(1, 0), (4, 0), (5, 0)]);
+        atacar(&mut c, &t, Tipo::Poder, (0, 0));
+        assert_eq!(vidas(&c), [0, 0, 50]);
+        t.bloqueados[6] = true;
+        let (mut c, _) = campo(9, 1, &[(5, 0), (7, 0)]);
+        atacar(&mut c, &t, Tipo::Poder, (4, 0));
+        assert_eq!(vidas(&c), [0, 50]);
+    }
+
+    #[test]
+    fn el_muerto_desaparece_a_los_tres_segundos() {
+        let (mut c, t) = campo(9, 1, &[(1, 0)]);
+        atacar(&mut c, &t, Tipo::Poder, (0, 0));
+        let mut lleva = 0.0;
+        while !c.enemigos.is_empty() {
+            assert!(c.activo() && lleva < 4.0);
+            c.avanzar(DT, (0, 0), false, &t);
+            lleva += DT;
+        }
+        assert!((lleva - 3.0).abs() < 0.05, "{lleva}");
+        assert_eq!(c.vida, VIDA_JUGADOR, "un muerto no golpea");
+    }
+
+    #[test]
+    fn se_gana_al_caer_el_ultimo_enemigo() {
+        let (mut c, t) = campo(9, 1, &[(1, 0), (8, 0)]);
+        let pasar = |c: &mut Combate, segundos: f32| {
+            for _ in 0..(segundos / DT) as usize {
+                c.avanzar(DT, (0, 0), true, &t);
+            }
+        };
+        atacar(&mut c, &t, Tipo::Poder, (0, 0));
+        pasar(&mut c, 5.0);
+        assert_eq!(c.resultado(), None, "queda uno");
+        c.enemigos[0].pos = (1, 0);
+        atacar(&mut c, &t, Tipo::Poder, (0, 0));
+        pasar(&mut c, 0.8);
+        assert_eq!(c.resultado(), None, "se le ve caer");
+        pasar(&mut c, 0.4);
+        assert_eq!(c.resultado(), Some(Final::Victoria));
+        assert_eq!(c.caida(Key::Left), None, "quien gana sigue en pie");
+        // El último cuerpo también desaparece.
+        assert!(!c.enemigos.is_empty());
+        pasar(&mut c, 2.5);
+        assert!(c.enemigos.is_empty() && !c.activo());
+        // Sin enemigos no se gana.
+        let (mut c, _) = campo(9, 1, &[]);
+        pasar(&mut c, 5.0);
+        assert_eq!(c.resultado(), None);
+    }
+
+    #[test]
+    fn el_enemigo_se_acerca_rodeando_muros_y_golpea() {
+        let (mut c, mut t) = campo(5, 3, &[(4, 0)]);
+        // Un muro en medio, con paso solo por abajo.
+        t.bloqueados[2] = true;
+        t.bloqueados[5 + 2] = true;
+        let jugador = (0, 0);
+        let mut golpes = vec![];
+        for paso in 0..1000 {
+            let antes = c.vida;
+            c.avanzar(DT, jugador, false, &t);
+            let e = &c.enemigos[0];
+            assert!(!t.bloqueado(e.pos) && e.pos != jugador);
+            if c.vida < antes {
+                assert_eq!(antes - c.vida, 5);
+                golpes.push(paso as f32 * DT);
+            }
+        }
+        let (col, fila) = c.enemigos[0].pos;
+        assert_eq!(col + fila, 1, "acaba al lado");
+        // Unos siete pasos hasta llegar, y luego un golpe cada poco más de un segundo.
+        assert!((2.5..4.5).contains(&golpes[0]), "{golpes:?}");
+        for par in golpes.windows(2) {
+            assert!((1.1..1.4).contains(&(par[1] - par[0])), "{golpes:?}");
+        }
+    }
+
+    #[test]
+    fn en_cuadros_pequenos_golpea_y_persigue_a_las_mismas_distancias() {
+        let grande = Tablero::aleatorio(12, 5, 0, (0, 0));
+        let t = grande.dividido(5);
+        let yo = t.cuadro_central((2, 2));
+        assert_eq!(yo, (12, 12));
+        let (mut c, _) = campo(1, 1, &[]);
+        c.con_enemigos = true;
+        // A 1, a 1,4 un poco al lado, a 1,6 y a 1 por el costado.
+        let blancos = [(17, 12), (19, 14), (20, 12), (12, 17)];
+        c.enemigos = blancos.map(Enemigo::new).to_vec();
+        atacar(&mut c, &t, Tipo::Punos, yo);
+        assert_eq!(vidas(&c), [40, 40, 50, 50]);
+        // La onda mata a cuatro huecos y medio, y no más allá.
+        c.enemigos = [(34, 13), (36, 12)].map(Enemigo::new).to_vec();
+        atacar(&mut c, &t, Tipo::Poder, yo);
+        assert_eq!(vidas(&c), [0, 50]);
+        // En diagonal, igual de lejos.
+        c.enemigos = [(22, 22), (17, 7)].map(Enemigo::new).to_vec();
+        let accion = {
+            let mut a = crate::atacar(Tipo::Poder, (12, 12), Key::PageDown, &t);
+            a.pasar(1.25);
+            a
+        };
+        c.golpear(&accion, yo, Key::PageDown, &t);
+        assert_eq!(vidas(&c), [0, 50]);
+
+        // Uno se acerca, sin montarse encima, a la velocidad de siempre.
+        c.enemigos = vec![Enemigo::new((42, 12))];
+        let mut lleva = 0.0;
+        while c.vida == VIDA_JUGADOR {
+            c.avanzar(DT, yo, false, &t);
+            assert!(t.distancia(c.enemigos[0].pos, yo) >= JUNTO - 0.21);
+            lleva += DT;
+            assert!(lleva < 5.0);
+        }
+        // Cinco huecos o algo menos a 0,4 s cada uno, y el golpe.
+        assert!((1.9..2.7).contains(&lleva), "{lleva}");
+    }
+
+    #[test]
+    fn atacan_de_dos_en_dos_y_otro_releva_al_que_muere() {
+        for n in [1, 5] {
+            let t = Tablero::aleatorio(5, 5, 0, (0, 0)).dividido(n);
+            let yo = t.cuadro_central((2, 2));
+            let (mut c, _) = campo(1, 1, &[]);
+            let sitios = [(1, 2), (3, 2), (2, 1), (2, 3), (1, 1), (3, 3)];
+            c.enemigos = sitios.map(|s| Enemigo::new(t.cuadro_central(s))).to_vec();
+            // Devuelve quiénes han golpeado, por su sitio.
+            let pelear = |c: &mut Combate, segundos: f32| {
+                let mut quienes = std::collections::BTreeSet::new();
+                for _ in 0..(segundos / DT) as usize {
+                    c.avanzar(DT, yo, false, &t);
+                    let golpean = (c.enemigos.iter())
+                        .filter(|e| matches!(e.estado, Estado::Golpeando(..)))
+                        .map(|e| e.pos);
+                    let golpean: Vec<_> = golpean.collect();
+                    assert!(golpean.len() <= 2, "{golpean:?}");
+                    quienes.extend(golpean);
+                }
+                quienes
+            };
+            let primeros = pelear(&mut c, 5.0);
+            assert_eq!(primeros.len(), 2, "siempre los mismos dos: {primeros:?}");
+            // Dos cada 1,2 s, aunque haya seis alrededor.
+            let perdida = VIDA_JUGADOR - c.vida;
+            assert!((35..=45).contains(&perdida), "{perdida}");
+            let caido = c.enemigos.iter_mut().find(|e| e.turno).unwrap();
+            let sitio = caido.pos;
+            (caido.vida, caido.estado) = (0, Estado::Muerto(0.0));
+            let despues = pelear(&mut c, 2.0);
+            assert!(!despues.contains(&sitio));
+            assert_eq!(despues.len(), 2, "otro ocupa su lugar: {despues:?}");
+            // Con otro límite.
+            for limite in [0, 1] {
+                c.atacantes = limite;
+                c.enemigos = sitios.map(|s| Enemigo::new(t.cuadro_central(s))).to_vec();
+                assert_eq!(pelear(&mut c, 3.0).len(), limite);
+            }
+        }
+    }
+
+    #[test]
+    fn la_onda_gasta_energia_que_se_recupera_sola() {
+        let (mut c, t) = campo(9, 1, &[(8, 0)]);
+        assert!(!c.activo());
+        assert!(c.gastar_onda() && c.gastar_onda());
+        assert!(!c.gastar_onda(), "solo hay para dos seguidas");
+        assert!(c.energia == 0.0 && c.activo());
+        let esperar = |c: &mut Combate| {
+            let mut lleva = 0.0;
+            while !c.puede_onda() {
+                c.avanzar(DT, (0, 0), true, &t);
+                lleva += DT;
+            }
+            lleva
+        };
+        assert!((esperar(&mut c) - 5.0).abs() < 0.05);
+        assert!(c.gastar_onda());
+        for _ in 0..600 {
+            c.avanzar(DT, (0, 0), true, &t);
+        }
+        assert_eq!(c.energia, ENERGIA, "no pasa del máximo");
+        // Sin coste no se acaba nunca.
+        c.coste_onda = 0.0;
+        c.energia = 0.0;
+        assert!(c.gastar_onda() && c.gastar_onda());
+    }
+
+    #[test]
+    fn los_cuerpos_se_apartan_y_un_muro_protege() {
+        let mut grande = Tablero::aleatorio(3, 3, 0, (0, 0));
+        grande.bloqueados[4] = true;
+        let t = grande.dividido(5);
+        let (mut c, _) = campo(1, 1, &[]);
+        c.enemigos = vec![Enemigo::new((7, 2))];
+        assert!(!c.estorba((3, 2), (4, 2), &t));
+        assert!(c.estorba((4, 2), (5, 2), &t));
+        // Si ya está demasiado cerca, puede alejarse.
+        assert!(!c.estorba((5, 2), (4, 2), &t));
+        // Pegados al muro por los dos lados: no se dan.
+        assert!(!a_tiro((4, 7), Key::Right, (10, 7), &t));
+        assert!(!a_tiro((7, 4), Key::PageDown, (10, 7), &t));
+    }
+
+    #[test]
+    fn no_golpea_a_quien_salta_ni_persigue_de_lejos() {
+        let (mut c, t) = campo(30, 1, &[(1, 0), (20, 0)]);
+        for _ in 0..500 {
+            c.avanzar(DT, (0, 0), true, &t);
+        }
+        assert_eq!(c.vida, VIDA_JUGADOR);
+        assert_eq!(c.enemigos[1].pos, (20, 0));
+    }
+
+    #[test]
+    fn los_enemigos_no_se_pisan_y_acaban_con_el_personaje() {
+        let (mut c, t) = campo(5, 5, &[(0, 0), (1, 0), (0, 1), (4, 4), (4, 3), (3, 4)]);
+        let mut lleva = 0;
+        while !c.terminada() {
+            c.avanzar(DT, (2, 2), false, &t);
+            let mut huecos: Vec<_> = c.enemigos.iter().map(|e| e.pos).collect();
+            huecos.sort();
+            huecos.dedup();
+            assert_eq!(huecos.len(), 6);
+            lleva += 1;
+            assert!(lleva < 5000);
+        }
+        assert_eq!(c.vida, 0);
+        // Con la partida acabada, cae y se queda en el suelo.
+        for _ in 0..100 {
+            c.avanzar(DT, (2, 2), false, &t);
+        }
+        assert_eq!(c.caida(Key::Left), Some((8, 9)));
+    }
+}
