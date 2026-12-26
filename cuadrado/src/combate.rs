@@ -168,8 +168,8 @@ pub struct Combate {
 
 impl Combate {
     /// Reparte los enemigos al azar por los huecos a los que se puede llegar andando,
-    /// lejos del personaje si hay sitio.
-    pub fn new(config: &Config, tablero: &Tablero, inicio: Hueco) -> Self {
+    /// lejos del personaje si hay sitio, y también los cofres, que bloquean el tablero.
+    pub fn new(config: &Config, tablero: &mut Tablero, inicio: Hueco) -> Self {
         let camino = distancias(tablero, inicio, f32::INFINITY);
         // Cada uno empieza en el centro de un hueco del panel.
         let mut huecos: Vec<usize> = (0..camino.len())
@@ -185,17 +185,11 @@ impl Combate {
             let falta = coste(DISTANCIA_INICIAL, tablero).saturating_sub(camino[i]);
             (falta, azar.hash_one(i))
         });
-        if huecos.len() < config.enemigos {
-            eprintln!(
-                "aviso: solo caben {} enemigos de {}",
-                huecos.len(),
-                config.enemigos
-            );
-        }
-        let lugar = |i: &usize| (i % tablero.columnas, i / tablero.columnas);
-        // Los cofres se barajan aparte: donde hay un enemigo no tiene por qué haber uno.
+        let columnas = tablero.columnas;
+        let lugar = |i: &usize| (i % columnas, i / columnas);
         let azar = RandomState::new();
-        let cerca = |i: &usize| camino[*i] < coste(DISTANCIA_INICIAL, tablero);
+        let distancia_inicial = coste(DISTANCIA_INICIAL, tablero);
+        let cerca = |i: &usize| camino[*i] < distancia_inicial;
         let mut sitios = huecos.clone();
         sitios.sort_by_cached_key(|i| (cerca(i), azar.hash_one(i)));
         let sitios: Vec<Hueco> = sitios.iter().map(lugar).collect();
@@ -206,12 +200,22 @@ impl Combate {
         } else {
             sitios.len()
         };
-        let cofres = repartir(&sitios[..bastan], config.cofres, tablero);
+        let cofres = repartir(&sitios[..bastan], config.cofres, inicio, tablero);
         if cofres.len() < config.cofres {
             eprintln!(
                 "aviso: solo caben {} cofres de {}",
                 cofres.len(),
                 config.cofres
+            );
+        }
+        // Los enemigos, en los huecos que quedan.
+        let ocupados: Vec<Hueco> = cofres.iter().map(|c| c.hueco).collect();
+        huecos.retain(|i| !ocupados.contains(&tablero.hueco(lugar(i))));
+        if huecos.len() < config.enemigos {
+            eprintln!(
+                "aviso: solo caben {} enemigos de {}",
+                huecos.len(),
+                config.enemigos
             );
         }
         let elegidos = huecos.iter().take(config.enemigos).map(lugar);
@@ -532,13 +536,13 @@ mod tests {
     const DT: f32 = 0.02;
 
     fn campo(columnas: usize, filas: usize, enemigos: &[Hueco]) -> (Combate, Tablero) {
-        let tablero = Tablero::aleatorio(columnas, filas, 0, (0, 0));
+        let mut tablero = Tablero::aleatorio(columnas, filas, 0, (0, 0));
         let config = Config {
             enemigos: 0,
             cofres: 0,
             ..Config::default()
         };
-        let mut combate = Combate::new(&config, &tablero, (0, 0));
+        let mut combate = Combate::new(&config, &mut tablero, (0, 0));
         combate.con_enemigos = !enemigos.is_empty();
         combate.enemigos = enemigos.iter().copied().map(Enemigo::new).collect();
         (combate, tablero)
@@ -565,10 +569,10 @@ mod tests {
     fn aparecen_los_pedidos_lejos_y_en_huecos_distintos() {
         let inicio = (10, 10);
         for _ in 0..30 {
-            let tablero = Tablero::aleatorio(20, 20, 100, inicio);
+            let mut tablero = Tablero::aleatorio(20, 20, 100, inicio);
             let config = Config::default();
             assert_eq!(config.enemigos, 5);
-            let c = Combate::new(&config, &tablero, inicio);
+            let c = Combate::new(&config, &mut tablero, inicio);
             let camino = distancias(&tablero, inicio, f32::INFINITY);
             let mut huecos: Vec<_> = c.enemigos.iter().map(|e| e.pos).collect();
             for (col, fila) in &huecos {
@@ -580,8 +584,12 @@ mod tests {
             assert_eq!(huecos.len(), 5);
         }
         // Si no caben, aparecen los que se pueda y nunca encima del personaje.
-        let tablero = Tablero::aleatorio(2, 1, 0, (0, 0));
-        let c = Combate::new(&Config::default(), &tablero, (0, 0));
+        let mut tablero = Tablero::aleatorio(2, 1, 0, (0, 0));
+        let config = Config {
+            cofres: 0,
+            ..Config::default()
+        };
+        let c = Combate::new(&config, &mut tablero, (0, 0));
         assert_eq!(c.enemigos.len(), 1);
         assert_eq!(c.enemigos[0].pos, (1, 0));
     }
@@ -791,15 +799,26 @@ mod tests {
 
     #[test]
     fn se_gana_al_abrir_todos_los_cofres_aunque_queden_enemigos() {
-        let (_, t) = campo(20, 1, &[]);
+        let mut t = Tablero::aleatorio(20, 3, 0, (0, 0)).dividido(5);
         let config = Config {
             cofres: 2,
             enemigos: 1,
             ..Config::default()
         };
-        let mut c = Combate::new(&config, &t, (0, 0));
-        let sitios: Vec<_> = c.cofres.iter().map(|c| c.hueco).collect();
-        assert!(sitios.iter().all(|s| s.0 >= 6) && sitios[0] != sitios[1]);
+        let t_inicio = t.cuadro_central((0, 0));
+        let mut c = Combate::new(&config, &mut t, t_inicio);
+        // Un cuadro desde el que se abre cada uno, sin abrir el otro.
+        let junto = |cofre: &Cofre| {
+            let cuadros = (0..t.bloqueados.len()).map(|i| (i % t.columnas, i / t.columnas));
+            cuadros
+                .filter(|q| !t.bloqueado(*q))
+                .find(|q| cofre.al_lado(*q, &t))
+                .unwrap()
+        };
+        let sitios: Vec<_> = c.cofres.iter().map(junto).collect();
+        assert!(c.cofres.iter().all(|c| c.hueco.0 + c.hueco.1 >= 4));
+        // Quien está en el hueco del cofre es siempre el cofre.
+        assert!(c.enemigos.iter().all(|e| !t.bloqueado(e.pos)));
         let pasar = |c: &mut Combate, sitio, aire| {
             for _ in 0..100 {
                 c.avanzar(DT, sitio, aire, &t);
@@ -807,9 +826,9 @@ mod tests {
         };
         // Acabar con los enemigos no basta.
         c.enemigos.clear();
-        pasar(&mut c, (0, 0), false);
+        pasar(&mut c, t_inicio, false);
         assert_eq!((c.resultado(), c.abiertos()), (None, 0));
-        c.enemigos = vec![Enemigo::new((1, 0))];
+        c.enemigos = vec![Enemigo::new((8, 2))];
         pasar(&mut c, sitios[0], true);
         assert_eq!(c.abiertos(), 0, "por el aire no se abre");
         c.avanzar(DT, sitios[0], false, &t);

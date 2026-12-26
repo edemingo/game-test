@@ -247,13 +247,19 @@ impl Tablero {
             let sitio = fino.hueco((i % fino.columnas, i / fino.columnas));
             fino.bloqueados[i] = self.bloqueado(sitio);
         }
-        if n >= 3 {
-            let libre = |cuadro| ROSA.iter().all(|k| avanzar(cuadro, *k, 1, &fino).is_some());
-            fino.orilla = (0..fino.bloqueados.len())
-                .map(|i| !libre((i % fino.columnas, i / fino.columnas)))
-                .collect();
-        }
+        fino.marcar_orillas();
         fino
+    }
+
+    /// Anota los cuadros pegados a algo que bloquea.
+    fn marcar_orillas(&mut self) {
+        if self.divisiones < 3 {
+            return;
+        }
+        let libre = |cuadro| ROSA.iter().all(|k| avanzar(cuadro, *k, 1, self).is_some());
+        self.orilla = (0..self.bloqueados.len())
+            .map(|i| !libre((i % self.columnas, i / self.columnas)))
+            .collect();
     }
 
     /// Hueco del panel en el que está un cuadro.
@@ -286,6 +292,11 @@ impl Tablero {
 
     /// Si no hay ningún muro en la línea recta entre dos cuadros.
     fn despejado(&self, a: Hueco, b: Hueco) -> bool {
+        self.despejado_salvo(a, b, &[])
+    }
+
+    /// Lo mismo, sin contar algunos cuadros.
+    fn despejado_salvo(&self, a: Hueco, b: Hueco, salvo: &[Hueco]) -> bool {
         let pasos = 2 * a.0.abs_diff(b.0).max(a.1.abs_diff(b.1)).max(1);
         (0..=pasos).all(|i| {
             let parte = i as f32 / pasos as f32;
@@ -293,7 +304,8 @@ impl Tablero {
                 let (a, b) = (a as f32 + 0.5, b as f32 + 0.5);
                 (a + (b - a) * parte) as usize
             };
-            !self.bloqueado((entre(a.0, b.0), entre(a.1, b.1)))
+            let cuadro = (entre(a.0, b.0), entre(a.1, b.1));
+            !self.bloqueado(cuadro) || salvo.contains(&cuadro)
         })
     }
     /// Bloquea `cantidad` huecos al azar, sin tocar nunca el hueco `inicio` y
@@ -1262,7 +1274,7 @@ pub fn jugar() -> Result<(), Box<dyn std::error::Error>> {
 fn jugar_2d(config: Config, tablero: Tablero) -> Result<(), Box<dyn std::error::Error>> {
     let (hueco, ancho, alto) = config.tamano_px()?;
     // Los muros y la luz van por huecos, y los personajes, por cuadros.
-    let fino = tablero.dividido(config.divisiones);
+    let mut fino = tablero.dividido(config.divisiones);
     let inicio = fino.cuadro_central(centro(config.columnas, config.filas));
     let mut pos = inicio;
     let mut mirada = Key::Down;
@@ -1283,7 +1295,7 @@ fn jugar_2d(config: Config, tablero: Tablero) -> Result<(), Box<dyn std::error::
     let hoja_enemigos = Combate::hoja()?;
     let muro = config.textura_muros.imagen_2d(hueco)?;
     let suelo = config.textura_suelo.imagen_2d(hueco)?;
-    let mut combate = Combate::new(&config, &fino, pos);
+    let mut combate = Combate::new(&config, &mut fino, pos);
     let mut niebla = Niebla::new(config.vision, &tablero);
     let mut antorchas = Antorchas::new(config.antorchas, &tablero);
     let mut titulo = String::new();
@@ -1317,7 +1329,8 @@ fn jugar_2d(config: Config, tablero: Tablero) -> Result<(), Box<dyn std::error::
             }
             if pulsadas.contains(&Key::Key1) {
                 (pos, mirada) = (inicio, Key::Down);
-                combate = Combate::new(&config, &fino, pos);
+                fino = tablero.dividido(config.divisiones);
+                combate = Combate::new(&config, &mut fino, pos);
                 niebla = Niebla::new(config.vision, &tablero);
                 antorchas = Antorchas::new(config.antorchas, &tablero);
                 combinacion = Combinacion::default();

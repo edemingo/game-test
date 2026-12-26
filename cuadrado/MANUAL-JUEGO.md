@@ -96,7 +96,9 @@ desde arriba.
 - Hay **5 cofres** repartidos al azar, separados entre sí y lejos de donde empiezas si hay
   sitio. Siempre se puede llegar a todos.
 - Se abren solos al acercarte. Verlos de lejos no basta, y en el aire tampoco se abren.
-- No cortan el paso. Abiertos, se quedan con el oro a la vista.
+- Son sólidos, como un muro, también abiertos: no se pueden atravesar, y paran el salto y
+  los ataques. Pero nunca cortan el paso: se arriman a la
+  pared y queda sitio para rodearlos.
 - «Tesoros 2 de 5» indica los que llevas: arriba a la izquierda en 3D, y en el título de la
   ventana en 2D.
 - Acabar con los enemigos no termina la partida. Puedes esquivarlos.

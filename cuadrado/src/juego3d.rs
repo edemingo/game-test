@@ -43,7 +43,8 @@ struct Salto {
 pub struct Juego {
     config: Config,
     tablero: Tablero,
-    /// El panel dividido en cuadros, que es por donde se mueven los personajes.
+    /// El panel dividido en cuadros, que es por donde se mueven los personajes. En él también
+    /// bloquean los cofres.
     fino: Tablero,
     /// Cuadro en el que está.
     pos: (usize, usize),
@@ -83,10 +84,10 @@ pub(crate) fn orientar(tecla: Key, cuadrante: usize) -> Key {
 
 impl Juego {
     fn new(config: Config, tablero: Tablero) -> Self {
-        let fino = tablero.dividido(config.divisiones);
+        let mut fino = tablero.dividido(config.divisiones);
         let pos = fino.cuadro_central(centro(config.columnas, config.filas));
         Self {
-            combate: Combate::new(&config, &fino, pos),
+            combate: Combate::new(&config, &mut fino, pos),
             niebla: Niebla::new(config.vision, &tablero),
             antorchas: Antorchas::new(config.antorchas, &tablero),
             teclado: Teclado::new(config.velocidad, config.divisiones),
@@ -114,7 +115,9 @@ impl Juego {
         let inicio = centro(self.config.columnas, self.config.filas);
         self.pos = self.fino.cuadro_central(inicio);
         self.cubo = self.fino.lugar(self.pos);
-        self.combate = Combate::new(&self.config, &self.fino, self.pos);
+        // Sin los cofres de la partida anterior.
+        self.fino = self.tablero.dividido(self.config.divisiones);
+        self.combate = Combate::new(&self.config, &mut self.fino, self.pos);
         self.niebla = Niebla::new(self.config.vision, &self.tablero);
         self.antorchas = Antorchas::new(self.config.antorchas, &self.tablero);
         self.combinacion = Combinacion::default();
