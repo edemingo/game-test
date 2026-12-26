@@ -19,7 +19,11 @@ fn carpeta_del_juego() -> PathBuf {
 fn main() {
     let carpeta = carpeta_del_juego();
     let carpeta = carpeta.canonicalize().unwrap_or(carpeta);
-    let resultado = Editor::new(carpeta).and_then(|editor| {
+    let resultado = Editor::new(carpeta).and_then(|mut editor| {
+        // Se puede indicar el laberinto que se quiere editar.
+        if let Some(nombre) = std::env::args().nth(1) {
+            editor.empezar_con(&nombre)?;
+        }
         let ventana = egui::ViewportBuilder::default()
             .with_inner_size([860.0, 930.0])
             .with_min_inner_size([620.0, 480.0]);

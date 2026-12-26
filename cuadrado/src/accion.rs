@@ -8,7 +8,7 @@ const CARGA: f32 = 0.7;
 const DESCARGA: f32 = 0.6;
 /// Huecos a los que llegan, como mucho, un golpe y la onda del poder.
 const ALCANCE_GOLPE: f32 = 1.0;
-const ALCANCE_PODER: f32 = 4.0;
+const ALCANCE_PODER: f32 = 6.0;
 /// Tiempo para que otro golpe siga la combinación.
 const COMBINACION: Duration = Duration::from_millis(1200);
 
@@ -186,8 +186,8 @@ mod tests {
     }
 
     #[test]
-    fn el_golpe_llega_a_un_hueco_y_el_poder_a_cuatro() {
-        for (tipo, maximo) in [(Tipo::Punos, 1.0), (Tipo::Patada, 1.0), (Tipo::Poder, 4.0)] {
+    fn el_golpe_llega_a_un_hueco_y_el_poder_a_seis() {
+        for (tipo, maximo) in [(Tipo::Punos, 1.0), (Tipo::Patada, 1.0), (Tipo::Poder, 6.0)] {
             assert_eq!(Accion::new(tipo, 9.0).alcance, maximo);
             assert_eq!(Accion::new(tipo, 0.0).alcance, 0.0);
         }

@@ -6,12 +6,12 @@
 use crate::accion::Onda;
 use crate::antorchas::Antorcha;
 use crate::cofres::Cofre;
-use crate::combate::Combate;
+use crate::combate::{Bola, Combate};
 use crate::muros::{LINEAS, REPETICION, Textura};
 use crate::niebla::Niebla;
 use crate::objetos::{self, Objeto};
 use crate::personaje::{POR_LADO, Personaje};
-use crate::{Config, Tablero, centro, sentido};
+use crate::{BOLA, Config, Tablero, centro, sentido};
 use eframe::egui::{self, Pos2, Rect};
 use eframe::egui_glow::{CallbackFn, ShaderVersion};
 use eframe::glow::{self, HasContext};
@@ -534,6 +534,28 @@ fn malla_cofres(cofres: &[Cofre], niebla: &Niebla) -> Malla {
     malla
 }
 
+/// Las bolas de los hechiceros, que dan luz y tiemblan un poco.
+fn malla_bolas(bolas: &[Bola], reloj: f32) -> Malla {
+    let mut malla = Malla::default();
+    for bola in bolas {
+        let (x, z) = (bola.sitio[0] + 0.5, bola.sitio[1] + 0.5);
+        let r = 0.13 * bola.tamano * (1.0 + 0.12 * (reloj * 25.0).sin());
+        malla.disco([x, 0.02, z], r * 1.2, 0x38104F);
+        // Tres bloques cruzados parecen casi redondos.
+        for (medio, color) in [
+            ([r, r * 0.6, r * 0.6], BOLA[0]),
+            ([r * 0.6, r, r * 0.6], BOLA[1]),
+            ([r * 0.6, r * 0.6, r], BOLA[0]),
+            ([r * 0.75, r * 0.75, r * 0.75], BOLA[1]),
+            ([r * 0.4, r * 1.08, r * 0.4], BOLA[2]),
+            ([r * 0.4, r * 0.4, r * 1.08], BOLA[2]),
+        ] {
+            malla.llama([x, ALTURA_ONDA, z], medio, color);
+        }
+    }
+    malla
+}
+
 /// La comida y los cálices que se han descubierto.
 fn malla_objetos(objetos: &[Objeto], niebla: &Niebla) -> Malla {
     let mut malla = Malla::default();
@@ -915,7 +937,7 @@ struct Pintor {
     movil: Buffer,
     programa_personaje: glow::Program,
     /// La del personaje y la de los enemigos.
-    hojas: [Hoja; 2],
+    hojas: [Hoja; 3],
     /// Textura del suelo y de los muros, y la versión que está cargada.
     cubiertas: [(glow::Texture, u64); 2],
     niebla: glow::Texture,
@@ -989,7 +1011,7 @@ impl Pintor {
             version: 0,
             movil: Buffer::new(gl, &[3, 3, 3, 2])?,
             programa_personaje: compilar(gl, VERTICES_PERSONAJE, FRAGMENTOS_PERSONAJE)?,
-            hojas: [hoja()?, hoja()?],
+            hojas: [hoja()?, hoja()?, hoja()?],
             // SAFETY: se crean dos texturas con el contexto activo.
             cubiertas: unsafe { [(gl.create_texture()?, 0), (gl.create_texture()?, 0)] },
             // SAFETY: igual que las anteriores.
@@ -1234,7 +1256,7 @@ struct Cuadro {
     /// Vértice de `movil` en el que empiezan las antorchas.
     antorchas_desde: i32,
     /// Hoja, versión y malla del personaje y de los enemigos.
-    dibujos: [Option<Dibujo>; 2],
+    dibujos: [Option<Dibujo>; 3],
     lineas: V3,
     divisiones: f32,
     fondo: V3,
@@ -1250,6 +1272,7 @@ pub struct Efecto {
 /// Un enemigo en una posición (columna, fila) del panel.
 #[derive(Clone, Copy)]
 pub struct Figura {
+    pub(crate) hechicero: bool,
     pub(crate) sitio: [f32; 2],
     pub(crate) fotograma: (usize, usize),
     pub(crate) visible: bool,
@@ -1280,6 +1303,8 @@ pub struct Vista<'a> {
     pub antorchas: &'a [Antorcha],
     pub cofres: &'a [Cofre],
     pub objetos: &'a [Objeto],
+    /// Las bolas de energía que se ven.
+    pub bolas: &'a [Bola],
     /// Segundos de partida, para mover las llamas.
     pub reloj: f32,
 }
@@ -1328,6 +1353,7 @@ pub struct Escena {
     version_hoja: u64,
     /// Se carga la primera vez que hay enemigos.
     hoja_enemigos: Option<Arc<RgbaImage>>,
+    hoja_hechiceros: Option<Arc<RgbaImage>>,
 }
 
 impl Escena {
@@ -1380,19 +1406,24 @@ impl Escena {
             (Arc::clone(hoja), self.version_hoja, malla)
         });
         if !vista.enemigos.is_empty() && self.hoja_enemigos.is_none() {
-            match Combate::hoja() {
-                Ok(hoja) => self.hoja_enemigos = Some(Arc::new(hoja)),
-                Err(e) => eprintln!("aviso: {e}"),
+            match (Combate::hoja(), Combate::hoja_hechiceros()) {
+                (Ok(enemigos), Ok(hechiceros)) => {
+                    self.hoja_enemigos = Some(Arc::new(enemigos));
+                    self.hoja_hechiceros = Some(Arc::new(hechiceros));
+                }
+                (Err(e), _) | (_, Err(e)) => eprintln!("aviso: {e}"),
             }
         }
-        let enemigos = self.hoja_enemigos.as_ref().map(|hoja| {
+        let hojas = [(&self.hoja_enemigos, false), (&self.hoja_hechiceros, true)];
+        let [enemigos, hechiceros] = hojas.map(|(hoja, hechicero)| {
+            let hoja = hoja.as_ref()?;
             let malla = (vista.enemigos.iter())
-                .filter(|e| e.visible)
+                .filter(|e| e.visible && e.hechicero == hechicero)
                 .flat_map(|e| {
                     malla_figura(vista.camara, [e.sitio[0], 0.0, e.sitio[1]], e.fotograma)
                 })
                 .collect();
-            (Arc::clone(hoja), 1, malla)
+            Some((Arc::clone(hoja), 1, malla))
         });
         let rgb = |color: u32| {
             let [_, r, g, b] = color.to_be_bytes().map(|c| c as f32 / 255.0);
@@ -1412,6 +1443,7 @@ impl Escena {
             movil.extend(malla_cofres(vista.cofres, niebla).0);
             movil.extend(malla_objetos(vista.objetos, niebla).0);
         }
+        movil.extend(malla_bolas(vista.bolas, vista.reloj).0);
         let antorchas_desde = (movil.len() / POR_VERTICE) as i32;
         if let Some(niebla) = vista.niebla {
             let altura = config.altura_muros as f32;
@@ -1437,7 +1469,7 @@ impl Escena {
             }),
             movil,
             antorchas_desde,
-            dibujos: [personaje, enemigos],
+            dibujos: [personaje, enemigos, hechiceros],
             lineas: rgb(config.colores.lineas),
             divisiones: vista.divisiones as f32,
             // Alrededor del panel, el color de fondo oscurecido.

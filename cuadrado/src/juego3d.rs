@@ -2,14 +2,14 @@
 
 use crate::accion::{Accion, Combinacion, Tipo};
 use crate::antorchas::Antorchas;
-use crate::combate::{AVISO, Combate, ENERGIA, Enemigo, Final, VIDA_ENEMIGO, VIDA_JUGADOR};
+use crate::combate::{AVISO, Combate, ENERGIA, Enemigo, Final, VIDA_JUGADOR};
 use crate::escena::{Camara, Efecto, Escena, Figura, Vista, opciones};
 use crate::minimapa;
 use crate::niebla::Niebla;
 use crate::personaje::{Ritmo, fotograma, fotograma_salto};
 use crate::{
     Config, Mapa, RANGO_INCLINACION, ROSA, Tablero, Teclado, atacar, centro, color_energia,
-    color_vida, dar_paso, hacia, postura, saltar,
+    color_vida, dar_paso, hacia, postura, redondear, saltar,
 };
 use eframe::egui::{
     self, Align2, CentralPanel, Color32, Event, FontId, Frame, Rect, RichText, Sense,
@@ -386,11 +386,15 @@ impl Juego {
         let enemigos: Vec<Figura> = (self.combate.enemigos.iter())
             .filter(|e| self.niebla.a_la_vista(self.fino.hueco(e.pos)))
             .map(|e| Figura {
+                hechicero: e.hechicero,
                 sitio: self.fino.en_huecos(e.sitio()),
                 fotograma: e.fotograma(orientar(e.mirada, 4 - cuadrante), self.combate.reloj),
                 visible: e.visible(),
             })
             .collect();
+
+        let mut bolas = self.combate.bolas(&self.fino);
+        bolas.retain(|b| self.niebla.a_la_vista(redondear(b.sitio)));
 
         let fotograma = self.fotograma(ahora);
         let altura = self.altura();
@@ -440,6 +444,7 @@ impl Juego {
             antorchas: &self.antorchas.lista,
             cofres: &self.combate.cofres,
             objetos: &self.combate.objetos,
+            bolas: &bolas,
             reloj: self.combate.reloj,
         };
         self.escena.dibujar(ui, zona, &vista);
@@ -458,7 +463,7 @@ impl Juego {
                 (self.cubo, self.mirada),
                 (self.combate.enemigos.iter())
                     .filter(a_la_vista)
-                    .map(|e| self.fino.en_huecos(e.sitio())),
+                    .map(|e| (self.fino.en_huecos(e.sitio()), e.hechicero)),
             );
         }
         if let Some(resultado) = self.combate.resultado() {
@@ -525,7 +530,7 @@ impl Juego {
                 camara.proyectar(zona, [cabeza[0], cabeza[1], cabeza[2] + 1.0]) - punto(0.0);
             let ancho = hueco.max(fondo.length()) * 0.7;
             let barrita = Rect::from_center_size(punto(0.0), vec2(ancho, (ancho * 0.12).max(3.0)));
-            let parte = enemigo.vida as f32 / VIDA_ENEMIGO as f32;
+            let parte = enemigo.parte_de_vida();
             barra(&pintor, barrita, parte, color_vida(parte));
         }
         if let Some((vida, hace)) = self.combate.curado {
@@ -549,7 +554,7 @@ impl Juego {
             }
         }
         let mut esquina = zona.min + vec2(14.0, 12.0);
-        if self.config.enemigos > 0 {
+        if self.config.rivales() > 0 {
             self.marcador_vida(&pintor, esquina);
             esquina.y += 42.0;
         }

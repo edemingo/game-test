@@ -15,7 +15,7 @@ pub mod personaje;
 
 use accion::{Accion, Combinacion, Tipo};
 use antorchas::{Antorcha, Antorchas};
-use combate::{Combate, ENERGIA, VIDA_ENEMIGO, VIDA_JUGADOR};
+use combate::{Bola, Combate, ENERGIA, VIDA_JUGADOR};
 use muros::Textura;
 use niebla::Niebla;
 use personaje::{Personaje, Ritmo, fotograma, pintar_2d};
@@ -37,6 +37,8 @@ pub const MAX_HUECOS: usize = 50;
 /// Enemigos si no se indica, y los que puede haber como mucho.
 const ENEMIGOS: usize = 5;
 const MAX_ENEMIGOS: usize = 100;
+/// Colores de las bolas de los hechiceros, de fuera adentro.
+const BOLA: [u32; 3] = [0xAA00FF, 0xE040FB, 0xFFE6FF];
 /// Cofres si no se indica, y los que puede haber como mucho.
 const COFRES: usize = 5;
 const MAX_COFRES: usize = 100;
@@ -111,6 +113,7 @@ uso: cuadrado [OPCIONES]
   --inclinacion GRADOS       cámara en 3D, de 20 a 90, que es desde arriba (55)
   --saltar-muros si|no       el salto (barra espaciadora) pasa sobre un muro (no)
   --enemigos N               enemigos repartidos al azar, de 0 a 100 (5)
+  --hechiceros N             enemigos que lanzan bolas de lejos, de 0 a 100 (0)
   --cofres N                 cofres del tesoro repartidos al azar, de 0 a 100: se gana al
                              abrirlos todos y, si no hay, al acabar con los enemigos (5)
   --vida-cofre N             vida que devuelve cada cofre al abrirlo, de 0 a 100 (20)
@@ -211,6 +214,8 @@ pub struct Config {
     pub vida_objeto: u32,
     /// Cantidad de enemigos.
     pub enemigos: usize,
+    /// Cantidad de enemigos que atacan de lejos, además de los otros.
+    pub hechiceros: usize,
     /// Los que pueden atacar a la vez.
     pub atacantes: usize,
     /// Energía, de 100, que gasta cada onda y que se recupera por segundo.
@@ -533,6 +538,7 @@ impl Default for Config {
             objetos: OBJETOS,
             vida_objeto: VIDA_OBJETO,
             enemigos: ENEMIGOS,
+            hechiceros: 0,
             atacantes: ATACANTES,
             coste_onda: COSTE_ONDA,
             recarga_energia: RECARGA_ENERGIA,
@@ -574,6 +580,7 @@ impl Config {
             "vision" => self.vision = leer_numero(nombre, valor, 0..=MAX_HUECOS)?,
             "antorchas" => self.antorchas = leer_numero(nombre, valor, 0..=MAX_HUECOS)?,
             "enemigos" => self.enemigos = leer_numero(nombre, valor, 0..=MAX_ENEMIGOS)?,
+            "hechiceros" => self.hechiceros = leer_numero(nombre, valor, 0..=MAX_ENEMIGOS)?,
             "cofres" => self.cofres = leer_numero(nombre, valor, 0..=MAX_COFRES)?,
             "vida-cofre" => self.vida_cofre = leer_numero(nombre, valor, 0..=VIDA_JUGADOR)?,
             "objetos" => self.objetos = leer_numero(nombre, valor, 0..=MAX_OBJETOS)?,
@@ -593,6 +600,11 @@ impl Config {
             _ => return Err(format!("parámetro desconocido: '{nombre}'")),
         }
         Ok(())
+    }
+
+    /// Enemigos de cualquier tipo.
+    pub fn rivales(&self) -> usize {
+        self.enemigos + self.hechiceros
     }
 
     /// Aplica el contenido del fichero: líneas "nombre = valor". Se ignoran las
@@ -632,8 +644,29 @@ impl Config {
         Ok(())
     }
 
-    /// Contenido de un fichero de plantilla con estos parámetros y ese tablero.
-    pub fn escribir_plantilla(&self, tablero: &Tablero) -> String {
+    /// Líneas de una plantilla que `escribir_plantilla` no pone por su cuenta: otros
+    /// parámetros, como los enemigos, y los comentarios de quien la hizo.
+    pub fn otras_lineas(&self, texto: &str) -> Vec<String> {
+        let propio = self.escribir_plantilla(&Tablero::vacio(self.columnas, self.filas), &[]);
+        let nombre = |linea: &str| linea.split_once('=').map(|(n, _)| n.trim().to_string());
+        let nombres: Vec<_> = propio.lines().filter_map(nombre).collect();
+        let es_otra = |linea: &&str| {
+            if linea.starts_with('#') {
+                // El hueco inicial depende del tamaño, que puede haber cambiado.
+                !linea.starts_with(INICIO) && propio.lines().all(|l| l != *linea)
+            } else {
+                nombre(linea).is_some_and(|n| !nombres.contains(&n))
+            }
+        };
+        (texto.lines().map(str::trim).filter(es_otra))
+            .map(String::from)
+            .collect()
+    }
+
+    /// Contenido de un fichero de plantilla con estos parámetros, ese tablero y otras líneas
+    /// que se quieran conservar.
+    pub fn escribir_plantilla(&self, tablero: &Tablero, otras: &[String]) -> String {
+        let otras: String = otras.iter().map(|linea| format!("{linea}\n")).collect();
         let (col, fila) = centro(self.columnas, self.filas);
         let Colores {
             cuadro,
@@ -655,10 +688,10 @@ color = {cuadro:06X}
 color-bloqueados = {bloqueados:06X}
 color-fondo = {fondo:06X}
 color-lineas = {lineas:06X}
-
+{otras}
 # Huecos bloqueados: columna,fila contando desde 1,1, arriba a la izquierda.
 # Un tramo como 3-8,2 bloquea las columnas 3 a 8 de la fila 2.
-# El cuadrado empieza en {},{}, que tiene que quedar libre.
+{INICIO} {},{}, que tiene que quedar libre.
 {}",
             self.columnas,
             self.filas,
@@ -725,6 +758,9 @@ fn leer_plantillas(valor: &str) -> Result<Vec<String>, String> {
     }
     Ok(ficheros)
 }
+
+/// Cómo empieza el comentario de las plantillas que dice dónde se empieza.
+const INICIO: &str = "# El cuadrado empieza en";
 
 /// Reúne la configuración de un mapa, contando desde 0. De menos a más prioridad: valores
 /// del programa, fichero de configuración, plantilla de ese mapa y línea de comandos.
@@ -995,6 +1031,39 @@ fn pintar_antorcha(buffer: &mut [u32], ancho: usize, hueco: usize, antorcha: &An
                 antorcha.muro.1 * hueco + y + dy,
             );
             buffer[py * ancho + px] = color;
+        }
+    }
+}
+
+/// Hueco del panel en el que está un punto medido en huecos.
+fn redondear(sitio: [f32; 2]) -> Hueco {
+    let [x, y] = sitio.map(|c| c.round().max(0.0) as usize);
+    (x, y)
+}
+
+/// Centro y radio de una bola en la vista 2D.
+fn bola_en_pixeles(bola: &Bola, hueco: usize) -> (Esquina, isize) {
+    let [x, y] = bola.sitio.map(|c| ((c + 0.5) * hueco as f32) as isize);
+    let radio = hueco as f32 * 0.2 * bola.tamano;
+    ((x, y), (radio as isize).max(2))
+}
+
+/// Dibuja una bola de energía en la vista 2D, más clara por el centro.
+fn pintar_bola(buffer: &mut [u32], ancho: usize, ((cx, cy), radio): (Esquina, isize)) {
+    let lado = 2 * radio as usize + 1;
+    for y in 0..lado {
+        for x in 0..lado {
+            let (dx, dy) = (x as isize - radio, y as isize - radio);
+            let lejos = (dx * dx + dy * dy) as f32 / (radio * radio) as f32;
+            let color = match lejos {
+                l if l > 1.0 => continue,
+                l if l > 0.35 => BOLA[0],
+                l if l > 0.1 => BOLA[1],
+                _ => BOLA[2],
+            };
+            if let Some(i) = pixel(buffer.len(), ancho, (cx - radio, cy - radio), (x, y)) {
+                buffer[i] = color;
+            }
         }
     }
 }
@@ -1305,7 +1374,7 @@ impl Mapa {
                 if aislados > 0 {
                     eprintln!("aviso: {nombre} deja {aislados} huecos libres sin acceso");
                 }
-                if numero + 1 < config.plantillas.len() && config.cofres + config.enemigos == 0 {
+                if numero + 1 < config.plantillas.len() && config.cofres + config.rivales() == 0 {
                     eprintln!(
                         "aviso: {nombre} no tiene cofres ni enemigos, y no se pasará al siguiente"
                     );
@@ -1397,6 +1466,7 @@ fn jugar_mapa_2d(
     let mut buffer = vec![0; ancho * alto];
 
     let hoja_enemigos = Combate::hoja()?;
+    let hoja_hechiceros = Combate::hoja_hechiceros()?;
     let muro = config.textura_muros.imagen_2d(hueco)?;
     let suelo = config.textura_suelo.imagen_2d(hueco)?;
     let mut combate = Combate::new(config, &mut fino, pos);
@@ -1503,10 +1573,21 @@ fn jugar_mapa_2d(
             .filter(|e| niebla.a_la_vista(fino.hueco(e.pos)))
             .map(|e| {
                 let sitio = esquina(e.pos, hueco, &fino);
-                (e.vida, sitio, e.fotograma(e.mirada, 0.0), e.visible())
+                let fotograma = e.fotograma(e.mirada, 0.0);
+                (
+                    e.parte_de_vida(),
+                    sitio,
+                    fotograma,
+                    e.visible(),
+                    e.hechicero,
+                )
             })
             .collect();
-        enemigos.sort_by_key(|(vida, ..)| *vida > 0);
+        enemigos.sort_by_key(|(vida, ..)| *vida > 0.0);
+        let bolas: Vec<_> = (combate.bolas(&fino).iter())
+            .filter(|b| niebla.a_la_vista(redondear(b.sitio)))
+            .map(|b| bola_en_pixeles(b, hueco))
+            .collect();
         let imagen = (
             (pos, dibujo, onda),
             (combate.vida, combate.visible(), combate.resultado()),
@@ -1516,7 +1597,7 @@ fn jugar_mapa_2d(
                 (combate.energia / ENERGIA * hueco as f32) as usize,
                 combate.puede_onda(),
             ),
-            enemigos,
+            (enemigos, bolas),
         );
         // Solo se repinta si algo cambia: en paneles grandes es lo más lento.
         if dibujada.as_ref() != Some(&imagen) {
@@ -1554,14 +1635,17 @@ fn jugar_mapa_2d(
                     cofres::pintar_2d(&mut buffer, ancho, hueco, cofre, luz);
                 }
             }
-            for (vida, sitio, fotograma, visible) in &imagen.4 {
+            let (enemigos, bolas) = &imagen.4;
+            for (vida, sitio, fotograma, visible, hechicero) in enemigos {
                 if *visible {
-                    let hoja = &hoja_enemigos;
+                    let hoja = match hechicero {
+                        true => &hoja_hechiceros,
+                        false => &hoja_enemigos,
+                    };
                     pintar_2d(&mut buffer, ancho, hueco, *sitio, hoja, *fotograma, 0);
                 }
-                if *vida > 0 {
-                    let parte = *vida as f32 / VIDA_ENEMIGO as f32;
-                    pintar_vida(&mut buffer, hueco, ancho, *sitio, parte);
+                if *vida > 0.0 {
+                    pintar_vida(&mut buffer, hueco, ancho, *sitio, *vida);
                 }
             }
             if let Some(hoja) = &hoja {
@@ -1572,10 +1656,13 @@ fn jugar_mapa_2d(
                     pintar_2d(&mut buffer, ancho, hueco, sitio, hoja, fotograma, octavos);
                 }
             }
+            for bola in bolas {
+                pintar_bola(&mut buffer, ancho, *bola);
+            }
             if let Some(resultado) = combate.resultado() {
                 letras::fin_de_partida(&mut buffer, ancho, resultado);
             } else {
-                if config.enemigos > 0 {
+                if config.rivales() > 0 {
                     let parte = combate.vida as f32 / VIDA_JUGADOR as f32;
                     pintar_vida(&mut buffer, hueco, ancho, aqui, parte);
                 }
@@ -1600,7 +1687,7 @@ fn jugar_mapa_2d(
                 if total > 1 {
                     texto += &format!(" - Mapa {} de {total}", numero + 1);
                 }
-                if config.enemigos > 0 {
+                if config.rivales() > 0 {
                     let (vida, vivos) = (combate.vida, combate.vivos());
                     texto += &format!(" - Vida {vida} de {VIDA_JUGADOR} - Enemigos: {vivos}");
                 }
@@ -1693,7 +1780,7 @@ mod tests {
             assert_eq!(llega(&t, golpe, 0, Key::Right), 1.0);
             assert_eq!(llega(&t, golpe, 0, Key::Left), 0.0); // borde del panel
         }
-        assert_eq!(llega(&t, Tipo::Poder, 0, Key::Right), 4.0);
+        assert_eq!(llega(&t, Tipo::Poder, 0, Key::Right), 6.0);
         assert_eq!(llega(&t, Tipo::Poder, 7, Key::Right), 1.0);
         t.bloqueados[3] = true;
         assert_eq!(llega(&t, Tipo::Poder, 0, Key::Right), 2.0);
@@ -1726,11 +1813,11 @@ mod tests {
 
     #[test]
     fn dividido_en_cuadros_todo_mide_lo_mismo() {
-        let mut grande = Tablero::aleatorio(6, 1, 0, (0, 0));
-        grande.bloqueados[5] = true;
+        let mut grande = Tablero::aleatorio(8, 1, 0, (0, 0));
+        grande.bloqueados[7] = true;
         for n in 1..=MAX_DIVISIONES {
             let t = grande.dividido(n);
-            assert_eq!((t.columnas, t.filas), (6 * n, n));
+            assert_eq!((t.columnas, t.filas), (8 * n, n));
             let pos = t.cuadro_central((0, 0));
             assert_eq!(t.hueco(pos), (0, 0));
             let lejos = |hasta| t.distancia(pos, hasta);
@@ -1738,7 +1825,7 @@ mod tests {
             assert!((lejos(salto) - 2.0).abs() < 0.01, "{n}");
             let alcance = |tipo| atacar(tipo, pos, Key::Right, &t).alcance;
             assert!((alcance(Tipo::Punos) - 1.0).abs() < 0.01, "{n}");
-            assert!((alcance(Tipo::Poder) - 4.0).abs() < 0.01, "{n}");
+            assert!((alcance(Tipo::Poder) - 6.0).abs() < 0.01, "{n}");
         }
         let [x, y] = grande.dividido(5).lugar((12, 2));
         assert!((x - 2.0).abs() < 1e-5 && y.abs() < 1e-5);
@@ -2191,6 +2278,26 @@ mod tests {
     }
 
     #[test]
+    fn conserva_lo_que_no_escribe_por_su_cuenta() {
+        let texto = "# Mi nivel\nhorizontales = 7\nverticales=5\nenemigos = 12\n\
+                     #cofres = 3\n# El cuadrado empieza en 9,9, que no\n1,1 2,1\n  vista = 2d\n";
+        let mut config = Config::default();
+        config.aplicar_plantilla(texto).unwrap();
+        let tablero = Tablero::con_plantilla(texto, 7, 5, (3, 2)).unwrap();
+        let otras = config.otras_lineas(texto);
+        assert_eq!(
+            otras,
+            ["# Mi nivel", "enemigos = 12", "#cofres = 3", "vista = 2d"]
+        );
+        let escrito = config.escribir_plantilla(&tablero, &otras);
+        let mut leida = Config::default();
+        leida.aplicar_plantilla(&escrito).unwrap();
+        assert_eq!((leida.enemigos, leida.vista), (12, Aspecto::Plano));
+        // Por muchas veces que se guarde, no se repite nada.
+        assert_eq!(leida.otras_lineas(&escrito), otras);
+    }
+
+    #[test]
     fn escribe_plantillas_que_se_leen_igual() {
         let config = Config {
             columnas: 7,
@@ -2209,7 +2316,7 @@ mod tests {
         };
         for cantidad in [0, 1, 10, 27] {
             let tablero = Tablero::aleatorio(7, 4, cantidad, centro(7, 4));
-            let texto = config.escribir_plantilla(&tablero);
+            let texto = config.escribir_plantilla(&tablero, &[]);
             let mut leida = Config::default();
             leida.aplicar_plantilla(&texto).unwrap();
             assert_eq!(leida, config);
@@ -2247,6 +2354,7 @@ mod tests {
             &["--saltar-muros", "quizas"],
             &["--minimapa", "quizas"],
             &["--enemigos", "101"],
+            &["--hechiceros", "101"],
             &["--cofres", "101"],
             &["--vida-cofre", "101"],
             &["--objetos", "101"],

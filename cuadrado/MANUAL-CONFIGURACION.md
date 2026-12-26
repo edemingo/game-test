@@ -94,7 +94,8 @@ muestra la lista de opciones.
 | `objetos` | 0 a 100 | 10 | Comida y cálices repartidos al azar; sin enemigos no aparecen |
 | `vida-objeto` | 0 a 100 | 5 | Vida que devuelve cada comida o cáliz |
 | `enemigos` | 0 a 100 | 5 | Enemigos repartidos al azar |
-| `atacantes` | 0 a 100 | 2 | Enemigos que atacan a la vez; con 0 te persiguen sin golpear |
+| `hechiceros` | 0 a 100 | 0 | Enemigos que lanzan bolas de lejos, además de los anteriores |
+| `atacantes` | 0 a 100 | 2 | Enemigos que atacan a la vez; con 0 te persiguen sin golpear. No cuenta para los hechiceros |
 | `coste-onda` | 0 a 100 | 50 | Energía que gasta cada onda; con 0 es gratis y no hay barra |
 | `recarga-energia` | 0 a 100 | 10 | Energía que se recupera por segundo; con 0, nunca |
 | `vision` | 0 a 50 | 6 | Huecos que ves a tu alrededor; con 0 se ve todo |
@@ -141,8 +142,11 @@ suelo tenga textura.
 # Más difícil: muchos enemigos y poca vista
 cargo run -- --enemigos 20 --vision 3
 
+# Difícil de otra manera: a cubierto de los hechiceros
+cargo run -- --enemigos 5 --hechiceros 10
+
 # Pasear sin enemigos ni cofres, con todo el mapa a la vista
-cargo run -- --enemigos 0 --cofres 0 --vision 0
+cargo run -- --enemigos 0 --hechiceros 0 --cofres 0 --vision 0
 
 # Muros al azar en un panel pequeño, con huecos de 1.5 cm
 cargo run -- --horizontales 15 --verticales 15 --tamano-hueco 1.5 --bloqueados 60
@@ -190,6 +194,17 @@ cargo run -- --plantilla "nombre.txt"
 ```
 
 Para que sea el habitual, ponlo en `cuadrado.conf`: `plantilla = nombre.txt`.
+
+#### Editar un laberinto ya creado
+
+1. Pulsa **Abrir**, arriba, y elige el fichero. También puedes abrirlo al arrancar, desde la
+   carpeta `laberinto`: `cargo run -- abierto1.txt`.
+2. Cambia los muros o la configuración.
+3. Pulsa **Guardar**. Con el mismo nombre se actualiza ese fichero; si escribes otro, se crea
+   una copia y el original no cambia.
+
+Si añadiste a mano otros parámetros (`enemigos`, `cofres`...) o comentarios, se conservan al
+guardar. Los comentarios pasan a estar antes de los muros.
 
 El editor no enseña cofres, comida, enemigos, antorchas ni oscuridad: eso solo está en el juego.
 

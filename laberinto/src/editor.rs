@@ -20,7 +20,7 @@ enum Accion {
 
 /// Ventana abierta encima del panel.
 enum Dialogo {
-    Configuracion(Config),
+    Configuracion(Box<Config>),
     Confirmar(String, Accion),
 }
 
@@ -47,6 +47,8 @@ pub struct Editor {
     nombre: String,
     /// Fichero que se está editando; guardar en él no pide confirmación.
     fichero: Option<String>,
+    /// Líneas de ese fichero que el editor no maneja, como los enemigos: se conservan.
+    otras: Vec<String>,
     modificado: bool,
     estado: String,
     dialogo: Option<Dialogo>,
@@ -93,7 +95,10 @@ impl Editor {
         let mut config = Config::default();
         config.aplicar_fichero(&leer_fichero(&carpeta)?)?;
         Ok(Self {
-            estado: format!("Los laberintos se guardan en {}", carpeta.display()),
+            estado: format!(
+                "Para editar un laberinto ya creado, pulsa «Abrir». Se guardan en {}",
+                carpeta.display()
+            ),
             escena: Escena::new(carpeta.clone()),
             carpeta,
             por_defecto: config.clone(),
@@ -103,6 +108,7 @@ impl Editor {
             config,
             nombre: String::new(),
             fichero: None,
+            otras: Vec::new(),
             modificado: false,
             dialogo: None,
             trazo: None,
@@ -196,7 +202,7 @@ impl Editor {
     }
 
     fn guardar(&mut self, fichero: String) -> Result<(), String> {
-        let texto = self.config.escribir_plantilla(&self.tablero);
+        let texto = self.config.escribir_plantilla(&self.tablero, &self.otras);
         std::fs::write(self.carpeta.join(&fichero), texto)
             .map_err(|e| format!("No se puede guardar {fichero}: {e}"))?;
         let inicio = centro(self.config.columnas, self.config.filas);
@@ -213,6 +219,11 @@ impl Editor {
         Ok(())
     }
 
+    /// Abre al empezar un laberinto de la carpeta, con o sin la extensión .txt.
+    pub fn empezar_con(&mut self, nombre: &str) -> Result<(), String> {
+        self.abrir(nombre_fichero(nombre)?)
+    }
+
     fn abrir(&mut self, fichero: String) -> Result<(), String> {
         let error = |e: String| format!("No se puede abrir {fichero}: {e}");
         let texto = std::fs::read_to_string(self.carpeta.join(&fichero))
@@ -222,6 +233,7 @@ impl Editor {
         let (columnas, filas) = (config.columnas, config.filas);
         self.tablero = Tablero::con_plantilla(&texto, columnas, filas, centro(columnas, filas))
             .map_err(error)?;
+        self.otras = config.otras_lineas(&texto);
         // La vista no forma parte del laberinto: se deja la que se esté usando.
         config.vista = self.config.vista;
         self.config = config;
@@ -283,7 +295,7 @@ impl Editor {
                 }
             });
             if ui.button("Configuración").clicked() {
-                self.dialogo = Some(Dialogo::Configuracion(self.config.clone()));
+                self.dialogo = Some(Dialogo::Configuracion(Box::new(self.config.clone())));
             }
             let en_3d = self.config.vista == Aspecto::Relieve;
             if ui
@@ -354,6 +366,7 @@ impl Editor {
             antorchas: &[],
             cofres: &[],
             objetos: &[],
+            bolas: &[],
             reloj: 0.0,
             fotograma: (0, 0), // quieto y de frente
             senalado: self.senalado,
@@ -544,7 +557,7 @@ impl Editor {
         if aceptar {
             match dialogo {
                 Dialogo::Configuracion(borrador) => {
-                    if let Err(e) = self.configurar(borrador.clone()) {
+                    if let Err(e) = self.configurar((*borrador).clone()) {
                         self.estado = e;
                         self.dialogo = Some(Dialogo::Configuracion(borrador));
                     }
@@ -811,6 +824,34 @@ mod tests {
             p.pulsar("Descartar cambios");
             assert_eq!(p.bloqueados().len(), 4);
         }
+    }
+
+    #[test]
+    fn edita_un_laberinto_sin_perder_lo_demas() {
+        let mut p = Prueba::new("editar", CONF);
+        let texto = "# De Ana\nhorizontales = 9\nenemigos = 12\ncofres = 3\n1-2,1\n";
+        std::fs::write(p.editor.carpeta.join("viejo.txt"), texto).unwrap();
+        p.pulsar("Abrir");
+        p.pulsar("viejo.txt");
+        assert_eq!(p.bloqueados(), [(0, 0), (1, 0)]);
+        p.arrastrar(DER, &[p.hueco(0, 0)]);
+        p.arrastrar(IZQ, &[p.hueco(4, 6)]);
+        // Es el mismo fichero: se guarda sin preguntar.
+        p.pulsar("Guardar");
+        assert!(!p.editor.modificado, "{}", p.editor.estado);
+        let texto = p.leer("viejo.txt");
+        for linea in [
+            "# De Ana",
+            "horizontales = 9",
+            "enemigos = 12",
+            "cofres = 3",
+        ] {
+            assert_eq!(texto.lines().filter(|l| *l == linea).count(), 1, "{texto}");
+        }
+        assert!(texto.ends_with("\n2,1\n5,7\n"), "{texto}");
+        assert!(p.editor.empezar_con("viejo").is_ok());
+        assert_eq!(p.bloqueados(), [(1, 0), (4, 6)]);
+        assert!(p.editor.empezar_con("no existe").is_err());
     }
 
     #[test]

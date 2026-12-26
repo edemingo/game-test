@@ -76,7 +76,7 @@ desde arriba.
 | Ataque | Tecla | Alcance | Daño | Duración |
 |---|---|---|---|---|
 | Puñetazo o patada | Z | Un enemigo que tengas justo delante, a hueco y medio como mucho | 10 | 0,4 s |
-| Onda de poder | X | Unos 4 huecos en línea recta, también en diagonal | Mata de un golpe | 1,3 s |
+| Onda de poder | X | Unos 6 huecos en línea recta, también en diagonal | Mata de un golpe | 1,3 s |
 
 - La onda alcanza a **todos** los enemigos que encuentre en su camino y se para en el
   primer muro.
@@ -130,6 +130,21 @@ desde arriba.
 - Al morir caen al suelo y desaparecen a los 3 segundos. Mientras, no estorban.
 - La vida se recupera con los cofres, la comida y la bebida.
 
+### Hechiceros
+
+Van de **morado** y atacan de lejos. Hay 3, además de los otros enemigos (se cambia con
+`hechiceros`).
+
+- Tienen **30 de vida**: aguantan 3 golpes o 1 onda.
+- Cuando te ven a menos de 5 huecos y medio, preparan una **bola de energía** durante casi un
+  segundo y te la lanzan. Quita **10 puntos de vida**.
+- La bola va recta hacia donde estabas al lanzarla. Para librarte, apártate, ponte detrás de
+  un muro o de un cofre, o salta: en 3D pasa por debajo de ti.
+- También puedes **deshacerla** con un golpe a tiempo o con la onda.
+- La onda llega un poco más lejos que ellos: puedes alcanzarlos sin acercarte.
+- Si te acercas, se alejan. Un golpe mientras preparan la bola les corta el conjuro.
+- No esperan turno: pueden lanzar varios a la vez, aunque otros enemigos te estén golpeando.
+
 La barra sobre cada enemigo es la vida que le queda: verde, amarilla y roja. En 3D, tu
 vida, tu energía y los enemigos que faltan se ven arriba a la izquierda. En 2D, tus dos
 barras (arriba la vida y debajo la energía) van sobre el
@@ -152,6 +167,7 @@ Arriba a la derecha se va dibujando el laberinto a medida que lo descubres:
 - Los **cuadrados dorados** son los cofres que has visto. Al abrirlos se apagan.
 - Los **puntos verdes** son la comida y los cálices que has visto y no has recogido.
 - Los **puntos rojos** son los enemigos que tienes a la vista. Los que no ves no salen.
+  Los hechiceros son **morados**.
 - Lo que ves en ese momento está más claro, y las zonas con antorcha encendida, en tono
   cálido.
 - Si giras la cámara, el mapa gira con ella a cuartos de vuelta: «arriba» es lo mismo en
@@ -189,6 +205,7 @@ acabar con los enemigos; y si tampoco hay enemigos, la partida no termina: sales
 - No hace falta pelear con todos: lo que cuenta son los cofres.
 - Si ves un cofre y no puedes ir ahora, queda marcado en el minimapa.
 - Ataca de lejos: en un pasillo recto, la onda llega antes que ellos.
+- Con un hechicero cerca, ve de esquina en esquina: sin verte no puede lanzarte nada.
 - No gastes la onda en un solo enemigo si puedes con él a golpes: tarda en recargarse.
 - Si te persiguen varios en fila, espera a que se alineen y lanza una sola onda.
 - Con un enemigo pegado, Z es más rápido, pero necesitas 5 golpes. Saltar por encima de

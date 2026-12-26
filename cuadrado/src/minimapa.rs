@@ -21,6 +21,7 @@ const COFRE: Color32 = Color32::from_rgb(0xFF, 0xC1, 0x07);
 /// El que ya está abierto.
 const VACIO: Color32 = Color32::from_rgb(0x8A, 0x72, 0x30);
 const OBJETO: Color32 = Color32::from_rgb(0x66, 0xBB, 0x6A);
+const HECHICERO: Color32 = Color32::from_rgb(0xD5, 0x5C, 0xFF);
 const ENEMIGO: Color32 = Color32::from_rgb(0xE5, 0x39, 0x35);
 
 /// Lugar que ocupa el mapa en la ventana. Gira con la cámara, a cuartos de vuelta, para
@@ -98,7 +99,7 @@ pub fn dibujar(
     cofres: &[Cofre],
     objetos: &[Objeto],
     (personaje, mirada): ([f32; 2], Key),
-    enemigos: impl Iterator<Item = [f32; 2]>,
+    enemigos: impl Iterator<Item = ([f32; 2], bool)>,
 ) {
     let plano = Plano::new(ventana, tablero, cuadrante);
     let marco = plano.zona.expand(MARCO);
@@ -120,8 +121,9 @@ pub fn dibujar(
         pintor.rect_filled(marca.expand(1.0), 0.0, Color32::BLACK);
         pintor.rect_filled(marca, 0.0, if cofre.abierto { VACIO } else { COFRE });
     }
-    for enemigo in enemigos {
-        pintor.circle_filled(ver(enemigo), radio, ENEMIGO);
+    for (enemigo, hechicero) in enemigos {
+        let color = if hechicero { HECHICERO } else { ENEMIGO };
+        pintor.circle_filled(ver(enemigo), radio, color);
     }
     // Una flecha que apunta hacia donde mira.
     let centro = ver(personaje);
