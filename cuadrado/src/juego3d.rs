@@ -2,7 +2,7 @@
 
 use crate::accion::{Accion, Combinacion, Tipo};
 use crate::antorchas::Antorchas;
-use crate::combate::{Combate, ENERGIA, Enemigo, Final, VIDA_ENEMIGO, VIDA_JUGADOR};
+use crate::combate::{AVISO, Combate, ENERGIA, Enemigo, Final, VIDA_ENEMIGO, VIDA_JUGADOR};
 use crate::escena::{Camara, Efecto, Escena, Figura, Vista, opciones};
 use crate::minimapa;
 use crate::niebla::Niebla;
@@ -397,6 +397,7 @@ impl Juego {
             niebla: Some(&self.niebla),
             antorchas: &self.antorchas.lista,
             cofres: &self.combate.cofres,
+            objetos: &self.combate.objetos,
             reloj: self.combate.reloj,
         };
         self.escena.dibujar(ui, zona, &vista);
@@ -411,6 +412,7 @@ impl Juego {
                 &self.niebla,
                 cuadrante,
                 &self.combate.cofres,
+                &self.combate.objetos,
                 (self.cubo, self.mirada),
                 (self.combate.enemigos.iter())
                     .filter(a_la_vista)
@@ -482,6 +484,26 @@ impl Juego {
             let barrita = Rect::from_center_size(punto(0.0), vec2(ancho, (ancho * 0.12).max(3.0)));
             let parte = enemigo.vida as f32 / VIDA_ENEMIGO as f32;
             barra(&pintor, barrita, parte, color_vida(parte));
+        }
+        if let Some((vida, hace)) = self.combate.curado {
+            // Sube desde su cabeza mientras se desvanece.
+            let parte = hace / AVISO;
+            let [x, z] = self.cubo;
+            let cabeza = camara.sobre_figura([x + 0.5, self.altura(), z + 0.5]);
+            let sitio = camara.proyectar(zona, cabeza) - vec2(0.0, 8.0 + 30.0 * parte);
+            let letra = FontId::proportional(22.0);
+            let (verde, negro) = (Color32::from_rgb(0x69, 0xF0, 0x6E), Color32::BLACK);
+            let texto = format!("+{vida}");
+            for (aparte, color) in [(vec2(1.5, 1.5), negro), (vec2(0.0, 0.0), verde)] {
+                let color = color.gamma_multiply(1.0 - parte * parte);
+                pintor.text(
+                    sitio + aparte,
+                    Align2::CENTER_BOTTOM,
+                    &texto,
+                    letra.clone(),
+                    color,
+                );
+            }
         }
         let mut esquina = zona.min + vec2(14.0, 12.0);
         if self.config.enemigos > 0 {
@@ -584,6 +606,7 @@ mod tests {
             filas,
             enemigos: 0,
             cofres: 0,
+            objetos: 0,
             divisiones: 1,
             ..Config::default()
         };

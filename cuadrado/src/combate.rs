@@ -1,7 +1,8 @@
-//! Enemigos, tesoros, vida de cada uno y final de la partida.
+//! Enemigos, tesoros, comida, vida de cada uno y final de la partida.
 
 use crate::accion::{Accion, Tipo};
 use crate::cofres::{Cofre, repartir};
+use crate::objetos::{self, Objeto};
 use crate::personaje::{Personaje, Ritmo, fotograma, fotograma_caida};
 use crate::{
     CUERPO, Config, Hueco, ROSA, Tablero, alcanza, atacar, avanzar, largo, postura, rumbo,
@@ -38,6 +39,8 @@ const PARPADEO: f32 = 0.4;
 
 /// Segundos entre que se consigue el objetivo y el mensaje, para que se vea.
 const CELEBRAR: f32 = 1.0;
+/// Segundos que se ve la vida que se acaba de recuperar.
+pub const AVISO: f32 = 1.2;
 
 /// Cómo ha acabado la partida.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -158,6 +161,13 @@ pub struct Combate {
     caido: f32,
     /// Hay que abrirlos todos para ganar.
     pub cofres: Vec<Cofre>,
+    /// Comida y bebida sin recoger.
+    pub objetos: Vec<Objeto>,
+    /// Vida que devuelven un cofre y un objeto.
+    vida_cofre: u32,
+    vida_objeto: u32,
+    /// Lo último que se ha recuperado, y los segundos que hace.
+    pub curado: Option<(u32, f32)>,
     /// Si ha habido enemigos: sin cofres, se gana al acabar con ellos.
     con_enemigos: bool,
     /// Segundos que lleva conseguido el objetivo.
@@ -211,6 +221,21 @@ impl Combate {
         // Los enemigos, en los huecos que quedan.
         let ocupados: Vec<Hueco> = cofres.iter().map(|c| c.hueco).collect();
         huecos.retain(|i| !ocupados.contains(&tablero.hueco(lugar(i))));
+        // La comida y la bebida, en cualquiera de los que quedan. Sin enemigos no se pierde
+        // vida y no hacen falta.
+        let azar = RandomState::new();
+        let mut sitios = huecos.clone();
+        sitios.sort_by_cached_key(|i| azar.hash_one(i));
+        let sitios: Vec<Hueco> = (sitios.iter()).map(|i| tablero.hueco(lugar(i))).collect();
+        let pedidos = if config.enemigos > 0 {
+            config.objetos
+        } else {
+            0
+        };
+        let objetos = objetos::repartir(&sitios, pedidos);
+        if objetos.len() < pedidos {
+            eprintln!("aviso: solo caben {} objetos de {pedidos}", objetos.len());
+        }
         if huecos.len() < config.enemigos {
             eprintln!(
                 "aviso: solo caben {} enemigos de {}",
@@ -230,6 +255,10 @@ impl Combate {
             reloj: 0.0,
             caido: 0.0,
             cofres,
+            objetos,
+            vida_cofre: config.vida_cofre,
+            vida_objeto: config.vida_objeto,
+            curado: None,
             con_enemigos: config.enemigos > 0 && !huecos.is_empty(),
             ganando: 0.0,
             camino: None,
@@ -294,10 +323,21 @@ impl Combate {
     pub fn activo(&self) -> bool {
         let quieto = |e: &Enemigo| matches!(e.estado, Estado::Quieto) && e.parpadeo <= 0.0;
         self.parpadeo > 0.0
+            || self.curado.is_some()
             || self.vida == 0 && self.caido < 1.0
             || self.vida > 0 && self.conseguido() && self.ganando < CELEBRAR
             || self.vida > 0 && self.recarga > 0.0 && self.energia < ENERGIA
             || !self.enemigos.iter().all(quieto)
+    }
+
+    /// Devuelve vida al personaje, sin pasar del máximo.
+    fn curar(&mut self, puntos: u32) {
+        let falta = VIDA_JUGADOR - self.vida;
+        let gana = puntos.min(falta);
+        if gana > 0 {
+            self.vida += gana;
+            self.curado = Some((gana, 0.0));
+        }
     }
 
     /// Si queda energía para una onda.
@@ -352,6 +392,9 @@ impl Combate {
     pub fn avanzar(&mut self, segundos: f32, jugador: Hueco, en_el_aire: bool, tablero: &Tablero) {
         self.reloj += segundos;
         self.parpadeo = (self.parpadeo - segundos).max(0.0);
+        self.curado = (self.curado)
+            .map(|(vida, hace)| (vida, hace + segundos))
+            .filter(|(_, hace)| *hace < AVISO);
         if self.vida == 0 {
             self.caido += segundos;
             return;
@@ -367,8 +410,19 @@ impl Combate {
             .retain(|e| !matches!(e.estado, Estado::Muerto(lleva) if lleva >= DESAPARECE));
 
         if !en_el_aire {
+            let antes = self.abiertos();
             for cofre in &mut self.cofres {
                 cofre.abierto |= cofre.al_lado(jugador, tablero);
+            }
+            let nuevos = (self.abiertos() - antes) as u32;
+            self.curar(nuevos * self.vida_cofre);
+            // Con la vida completa no se gastan: se quedan para luego.
+            if self.vida < VIDA_JUGADOR {
+                let a_mano = |o: &Objeto| o.al_alcance(jugador, tablero);
+                if let Some(i) = self.objetos.iter().position(a_mano) {
+                    self.objetos.remove(i);
+                    self.curar(self.vida_objeto);
+                }
             }
         }
         if self.conseguido() {
@@ -540,6 +594,7 @@ mod tests {
         let config = Config {
             enemigos: 0,
             cofres: 0,
+            objetos: 0,
             ..Config::default()
         };
         let mut combate = Combate::new(&config, &mut tablero, (0, 0));
@@ -840,6 +895,55 @@ mod tests {
         assert_eq!(c.resultado(), Some(Final::Victoria));
         assert_eq!((c.vivos(), c.vida), (1, vida));
         assert!(!c.activo() || c.energia < ENERGIA);
+    }
+
+    #[test]
+    fn los_cofres_y_la_comida_devuelven_vida() {
+        let mut t = Tablero::aleatorio(20, 3, 0, (0, 0)).dividido(5);
+        let inicio = t.cuadro_central((0, 0));
+        let config = Config {
+            cofres: 1,
+            enemigos: 1,
+            objetos: 4,
+            ..Config::default()
+        };
+        let mut c = Combate::new(&config, &mut t, inicio);
+        c.enemigos.clear();
+        assert_eq!(c.objetos.len(), 4);
+        assert!(c.objetos.iter().all(|o| o.hueco != c.cofres[0].hueco));
+        let sobre = |o: &Objeto| t.cuadro_central(o.hueco);
+        let (uno, dos) = (sobre(&c.objetos[0]), sobre(&c.objetos[1]));
+        // Con la vida completa se queda donde está, y saltando no se recoge.
+        c.avanzar(DT, uno, false, &t);
+        c.vida = 50;
+        c.avanzar(DT, uno, true, &t);
+        assert_eq!((c.vida, c.objetos.len()), (50, 4));
+        c.avanzar(DT, uno, false, &t);
+        assert_eq!((c.vida, c.objetos.len()), (55, 3));
+        assert_eq!(c.curado, Some((5, 0.0)));
+        c.avanzar(DT, uno, false, &t);
+        assert_eq!(c.vida, 55, "solo una vez");
+        // Nunca pasa del máximo.
+        c.vida = 98;
+        c.avanzar(DT, dos, false, &t);
+        assert_eq!((c.vida, c.curado), (100, Some((2, 0.0))));
+        // El cofre da más, y solo al abrirse.
+        let junto = (0..t.bloqueados.len())
+            .map(|i| (i % t.columnas, i / t.columnas))
+            .find(|q| !t.bloqueado(*q) && c.cofres[0].al_lado(*q, &t))
+            .unwrap();
+        c.objetos.clear();
+        c.vida = 30;
+        for _ in 0..200 {
+            c.avanzar(DT, junto, false, &t);
+        }
+        assert_eq!((c.vida, c.curado), (50, None));
+        // Sin enemigos no hay comida.
+        let config = Config {
+            enemigos: 0,
+            ..config
+        };
+        assert!(Combate::new(&config, &mut t, inicio).objetos.is_empty());
     }
 
     #[test]

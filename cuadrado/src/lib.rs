@@ -10,6 +10,7 @@ mod letras;
 mod minimapa;
 pub mod muros;
 pub mod niebla;
+pub mod objetos;
 pub mod personaje;
 
 use accion::{Accion, Combinacion, Tipo};
@@ -39,6 +40,12 @@ const MAX_ENEMIGOS: usize = 100;
 /// Cofres si no se indica, y los que puede haber como mucho.
 const COFRES: usize = 5;
 const MAX_COFRES: usize = 100;
+/// Objetos que devuelven vida, y los que puede haber como mucho.
+const OBJETOS: usize = 10;
+const MAX_OBJETOS: usize = 100;
+/// Vida que devuelven un cofre y un objeto, si no se indica.
+const VIDA_COFRE: u32 = 20;
+const VIDA_OBJETO: u32 = 5;
 /// Enemigos que pueden atacar a la vez, si no se indica.
 const ATACANTES: usize = 2;
 /// Energía, de 100, que gasta cada onda y que se recupera por segundo, si no se indica.
@@ -106,6 +113,9 @@ uso: cuadrado [OPCIONES]
   --enemigos N               enemigos repartidos al azar, de 0 a 100 (5)
   --cofres N                 cofres del tesoro repartidos al azar, de 0 a 100: se gana al
                              abrirlos todos y, si no hay, al acabar con los enemigos (5)
+  --vida-cofre N             vida que devuelve cada cofre al abrirlo, de 0 a 100 (20)
+  --objetos N                comida y cálices repartidos al azar, de 0 a 100 (10)
+  --vida-objeto N            vida que devuelve cada uno, de 0 a 100 (5)
   --atacantes N              enemigos que atacan a la vez, de 0 (ninguno) a 100 (2)
   --coste-onda N             energía que gasta cada onda, de 0 (nada) a 100, que es la
                              barra llena (50)
@@ -193,6 +203,11 @@ pub struct Config {
     pub inclinacion: f64,
     /// Cantidad de cofres del tesoro.
     pub cofres: usize,
+    /// Vida que devuelve cada uno.
+    pub vida_cofre: u32,
+    /// Cantidad de comida y cálices, y vida que devuelve cada uno.
+    pub objetos: usize,
+    pub vida_objeto: u32,
     /// Cantidad de enemigos.
     pub enemigos: usize,
     /// Los que pueden atacar a la vez.
@@ -511,6 +526,9 @@ impl Default for Config {
             textura_suelo: Textura::Tierra,
             inclinacion: INCLINACION,
             cofres: COFRES,
+            vida_cofre: VIDA_COFRE,
+            objetos: OBJETOS,
+            vida_objeto: VIDA_OBJETO,
             enemigos: ENEMIGOS,
             atacantes: ATACANTES,
             coste_onda: COSTE_ONDA,
@@ -554,6 +572,9 @@ impl Config {
             "antorchas" => self.antorchas = leer_numero(nombre, valor, 0..=MAX_HUECOS)?,
             "enemigos" => self.enemigos = leer_numero(nombre, valor, 0..=MAX_ENEMIGOS)?,
             "cofres" => self.cofres = leer_numero(nombre, valor, 0..=MAX_COFRES)?,
+            "vida-cofre" => self.vida_cofre = leer_numero(nombre, valor, 0..=VIDA_JUGADOR)?,
+            "objetos" => self.objetos = leer_numero(nombre, valor, 0..=MAX_OBJETOS)?,
+            "vida-objeto" => self.vida_objeto = leer_numero(nombre, valor, 0..=VIDA_JUGADOR)?,
             "atacantes" => self.atacantes = leer_numero(nombre, valor, 0..=MAX_ENEMIGOS)?,
             "coste-onda" => self.coste_onda = leer_numero(nombre, valor, 0..=100)?,
             "recarga-energia" => self.recarga_energia = leer_numero(nombre, valor, 0..=100)?,
@@ -1399,7 +1420,7 @@ fn jugar_2d(config: Config, tablero: Tablero) -> Result<(), Box<dyn std::error::
         let imagen = (
             (pos, dibujo, onda),
             (combate.vida, combate.visible(), combate.resultado()),
-            combate.abiertos(),
+            (combate.abiertos(), combate.objetos.len()),
             // La energía cambia sin parar: solo cuenta si se nota en la barra.
             (
                 (combate.energia / ENERGIA * hueco as f32) as usize,
@@ -1429,6 +1450,12 @@ fn jugar_2d(config: Config, tablero: Tablero) -> Result<(), Box<dyn std::error::
                 let luz = niebla.luz_final(antorcha.frente);
                 if luz > 0.0 {
                     pintar_antorcha(&mut buffer, ancho, hueco, antorcha, luz);
+                }
+            }
+            for objeto in &combate.objetos {
+                let luz = niebla.luz_final(objeto.hueco);
+                if luz > 0.0 {
+                    objetos::pintar_2d(&mut buffer, ancho, hueco, objeto, luz);
                 }
             }
             for cofre in &combate.cofres {
@@ -2096,6 +2123,9 @@ mod tests {
             &["--minimapa", "quizas"],
             &["--enemigos", "101"],
             &["--cofres", "101"],
+            &["--vida-cofre", "101"],
+            &["--objetos", "101"],
+            &["--vida-objeto", "101"],
             &["--atacantes", "101"],
             &["--coste-onda", "101"],
             &["--recarga-energia", "101"],

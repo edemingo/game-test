@@ -2,6 +2,7 @@
 
 use crate::cofres::Cofre;
 use crate::niebla::Niebla;
+use crate::objetos::Objeto;
 use crate::{Tablero, hacia};
 use eframe::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2, vec2};
 use minifb::Key;
@@ -19,6 +20,7 @@ const PERSONAJE: Color32 = Color32::from_rgb(0x4F, 0xC3, 0xF7);
 const COFRE: Color32 = Color32::from_rgb(0xFF, 0xC1, 0x07);
 /// El que ya está abierto.
 const VACIO: Color32 = Color32::from_rgb(0x8A, 0x72, 0x30);
+const OBJETO: Color32 = Color32::from_rgb(0x66, 0xBB, 0x6A);
 const ENEMIGO: Color32 = Color32::from_rgb(0xE5, 0x39, 0x35);
 
 /// Lugar que ocupa el mapa en la ventana. Gira con la cámara, a cuartos de vuelta, para
@@ -94,6 +96,7 @@ pub fn dibujar(
     niebla: &Niebla,
     cuadrante: usize,
     cofres: &[Cofre],
+    objetos: &[Objeto],
     (personaje, mirada): ([f32; 2], Key),
     enemigos: impl Iterator<Item = [f32; 2]>,
 ) {
@@ -107,6 +110,10 @@ pub fn dibujar(
     let ver = |[x, y]: [f32; 2]| plano.punto(x + 0.5, y + 0.5);
     // En un panel grande los huecos son diminutos: las señales no bajan de este tamaño.
     let radio = (plano.hueco * 0.35).clamp(2.5, 6.0);
+    for objeto in objetos.iter().filter(|o| niebla.luz(o.hueco) > 0.02) {
+        let (x, y) = objeto.hueco;
+        pintor.circle_filled(ver([x as f32, y as f32]), radio * 0.8, OBJETO);
+    }
     for cofre in cofres.iter().filter(|c| niebla.luz(c.hueco) > 0.02) {
         let (x, y) = cofre.hueco;
         let marca = Rect::from_center_size(ver([x as f32, y as f32]), Vec2::splat(radio * 2.0));

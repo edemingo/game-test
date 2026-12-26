@@ -9,6 +9,7 @@ use crate::cofres::Cofre;
 use crate::combate::Combate;
 use crate::muros::{LINEAS, REPETICION, Textura};
 use crate::niebla::Niebla;
+use crate::objetos::{self, Objeto};
 use crate::personaje::{POR_LADO, Personaje};
 use crate::{Config, Tablero, centro, sentido};
 use eframe::egui::{self, Pos2, Rect};
@@ -528,6 +529,46 @@ fn malla_cofres(cofres: &[Cofre], niebla: &Niebla) -> Malla {
                 bloque(lado, [0.22, 0.35], [-0.17, 0.17], ORO);
             }
             bloque([-0.05, 0.05], [0.15, 0.27], [0.15, 0.19], ORO);
+        }
+    }
+    malla
+}
+
+/// La comida y los cálices que se han descubierto.
+fn malla_objetos(objetos: &[Objeto], niebla: &Niebla) -> Malla {
+    let mut malla = Malla::default();
+    for objeto in objetos {
+        let luz = niebla.luz(objeto.hueco);
+        if luz < 0.02 {
+            continue;
+        }
+        let oscuro =
+            |color: u32| u32::from_be_bytes(color.to_be_bytes().map(|c| (c as f32 * luz) as u8));
+        let (x, z) = (objeto.hueco.0 as f32 + 0.5, objeto.hueco.1 as f32 + 0.5);
+        // Centro y medio lado a lo ancho y a lo largo, y de qué altura a qué altura.
+        let mut bloque = |[cx, cz]: [f32; 2], [mx, mz]: [f32; 2], [a, b]: [f32; 2], color| {
+            let (min, max) = ([x + cx - mx, a, z + cz - mz], [x + cx + mx, b, z + cz + mz]);
+            malla.caja(min, max, oscuro(color), false, [true; 4]);
+        };
+        let medio = [0.0, 0.0];
+        match objeto.tipo {
+            objetos::Tipo::Comida => {
+                // Una hogaza con sus cortes, en un plato.
+                bloque(medio, [0.24, 0.17], [0.0, 0.03], 0xCFD8DC);
+                bloque(medio, [0.18, 0.1], [0.03, 0.14], 0xB87430);
+                bloque(medio, [0.15, 0.08], [0.14, 0.18], 0xD59A4E);
+                for lado in [-0.09, 0.0, 0.09] {
+                    bloque([lado, 0.0], [0.015, 0.085], [0.17, 0.19], 0xF3D39B);
+                }
+            }
+            objetos::Tipo::Caliz => {
+                const ORO: u32 = 0xFFC107;
+                bloque(medio, [0.11, 0.11], [0.0, 0.03], ORO);
+                bloque(medio, [0.03, 0.03], [0.03, 0.16], ORO);
+                bloque(medio, [0.08, 0.08], [0.16, 0.2], ORO);
+                bloque(medio, [0.12, 0.12], [0.2, 0.36], ORO);
+                bloque(medio, [0.09, 0.09], [0.35, 0.365], 0xB71C3C);
+            }
         }
     }
     malla
@@ -1238,6 +1279,7 @@ pub struct Vista<'a> {
     pub niebla: Option<&'a Niebla>,
     pub antorchas: &'a [Antorcha],
     pub cofres: &'a [Cofre],
+    pub objetos: &'a [Objeto],
     /// Segundos de partida, para mover las llamas.
     pub reloj: f32,
 }
@@ -1368,6 +1410,7 @@ impl Escena {
         .0;
         if let Some(niebla) = vista.niebla {
             movil.extend(malla_cofres(vista.cofres, niebla).0);
+            movil.extend(malla_objetos(vista.objetos, niebla).0);
         }
         let antorchas_desde = (movil.len() / POR_VERTICE) as i32;
         if let Some(niebla) = vista.niebla {

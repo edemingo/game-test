@@ -96,12 +96,21 @@ desde arriba.
 - Hay **5 cofres** repartidos al azar, separados entre sí y lejos de donde empiezas si hay
   sitio. Siempre se puede llegar a todos.
 - Se abren solos al acercarte. Verlos de lejos no basta, y en el aire tampoco se abren.
+- Cada uno te devuelve **20 puntos de vida** al abrirlo, sin pasar de 100.
 - Son sólidos, como un muro, también abiertos: no se pueden atravesar, y paran el salto y
   los ataques. Pero nunca cortan el paso: se arriman a la
   pared y queda sitio para rodearlos.
 - «Tesoros 2 de 5» indica los que llevas: arriba a la izquierda en 3D, y en el título de la
   ventana en 2D.
 - Acabar con los enemigos no termina la partida. Puedes esquivarlos.
+
+## Comida y bebida
+
+- Hay **10 objetos** repartidos al azar: hogazas de pan y cálices. Cada uno devuelve
+  **5 puntos de vida**.
+- Se recogen al pasar por encima, y desaparecen. En el aire no se recogen.
+- Con la vida completa se quedan en su sitio, para cuando te hagan falta.
+- En 3D, un número verde indica la vida que has recuperado.
 
 ## Enemigos
 
@@ -118,7 +127,7 @@ desde arriba.
 - Solo atacan **dos a la vez** como máximo (se cambia con `atacantes`). Los demás esperan cerca, y uno ocupa el puesto
   cuando un atacante muere o se queda atrás.
 - Al morir caen al suelo y desaparecen a los 3 segundos. Mientras, no estorban.
-- La vida no se recupera durante la partida.
+- La vida se recupera con los cofres, la comida y la bebida.
 
 La barra sobre cada enemigo es la vida que le queda: verde, amarilla y roja. En 3D, tu
 vida, tu energía y los enemigos que faltan se ven arriba a la izquierda. En 2D, tus dos
@@ -140,6 +149,7 @@ Arriba a la derecha se va dibujando el laberinto a medida que lo descubres:
 
 - La **flecha azul** eres tú, y apunta hacia donde miras.
 - Los **cuadrados dorados** son los cofres que has visto. Al abrirlos se apagan.
+- Los **puntos verdes** son la comida y los cálices que has visto y no has recogido.
 - Los **puntos rojos** son los enemigos que tienes a la vista. Los que no ves no salen.
 - Lo que ves en ese momento está más claro, y las zonas con antorcha encendida, en tono
   cálido.
@@ -152,8 +162,8 @@ Se quita con `minimapa = no`.
 
 Aparece «Victoria» o «Game Over», con dos opciones:
 
-- **1 - Continuar:** otra partida en el mismo laberinto, con la vida completa, cofres y
-  enemigos en sitios nuevos, el mapa a oscuras y las antorchas apagadas.
+- **1 - Continuar:** otra partida en el mismo laberinto, con la vida completa, cofres,
+  comida y enemigos en sitios nuevos, el mapa a oscuras y las antorchas apagadas.
 - **2 - Cerrar programa.**
 
 En 3D también puedes pulsar los botones con el ratón. Si juegas sin cofres, se gana al
@@ -161,6 +171,7 @@ acabar con los enemigos; y si tampoco hay enemigos, la partida no termina: sales
 
 ## Consejos
 
+- Con poca vida, busca en el minimapa los puntos verdes que dejaste atrás.
 - No hace falta pelear con todos: lo que cuenta son los cofres.
 - Si ves un cofre y no puedes ir ahora, queda marcado en el minimapa.
 - Ataca de lejos: en un pasillo recto, la onda llega antes que ellos.

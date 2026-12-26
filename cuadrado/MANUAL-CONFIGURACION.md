@@ -84,6 +84,9 @@ muestra la lista de opciones.
 | Parámetro | Valores | Por defecto | Qué hace |
 |---|---|---|---|
 | `cofres` | 0 a 100 | 5 | Cofres del tesoro que hay que abrir para ganar |
+| `vida-cofre` | 0 a 100 | 20 | Vida que devuelve cada cofre al abrirlo |
+| `objetos` | 0 a 100 | 10 | Comida y cálices repartidos al azar; sin enemigos no aparecen |
+| `vida-objeto` | 0 a 100 | 5 | Vida que devuelve cada comida o cáliz |
 | `enemigos` | 0 a 100 | 5 | Enemigos repartidos al azar |
 | `atacantes` | 0 a 100 | 2 | Enemigos que atacan a la vez; con 0 te persiguen sin golpear |
 | `coste-onda` | 0 a 100 | 50 | Energía que gasta cada onda; con 0 es gratis y no hay barra |
@@ -182,7 +185,7 @@ cargo run -- --plantilla "nombre.txt"
 
 Para que sea el habitual, ponlo en `cuadrado.conf`: `plantilla = nombre.txt`.
 
-El editor no enseña cofres, enemigos, antorchas ni oscuridad: eso solo está en el juego.
+El editor no enseña cofres, comida, enemigos, antorchas ni oscuridad: eso solo está en el juego.
 
 ### A mano
 
@@ -244,6 +247,6 @@ transparente o liso. Las filas se usan así:
 | `no se puede leer la plantilla` | El nombre está mal o el fichero no está en esa carpeta |
 | `queda fuera del panel` | La plantilla tiene muros que no caben en el tamaño elegido |
 | `panel demasiado grande` | Baja `tamano-hueco` o el número de huecos |
-| `solo caben … enemigos` o `cofres` | No hay tantos huecos libres; se ponen los que caben |
+| `solo caben … enemigos`, `cofres` u `objetos` | No hay tantos huecos libres; se ponen los que caben |
 | `huecos libres sin acceso` | El laberinto tiene zonas cerradas; se puede jugar igual |
 | Las teclas no responden | La ventana no tiene el foco: haz clic en ella |
