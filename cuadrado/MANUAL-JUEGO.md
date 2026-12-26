@@ -1,9 +1,11 @@
 # Cuadrado: manual del juego
 
-Recorres un laberinto a oscuras, lo vas descubriendo a tu paso, enciendes las
-antorchas de las paredes y te enfrentas a los enemigos que hay repartidos por él.
+Recorres un laberinto a oscuras en busca de los cofres del tesoro. Lo vas descubriendo a
+tu paso, enciendes las antorchas de las paredes y te enfrentas a los enemigos que hay
+repartidos por él.
 
-**Ganas** al eliminar a todos los enemigos. **Pierdes** si te quedas sin vida.
+**Ganas** al abrir todos los cofres, aunque queden enemigos. **Pierdes** si te quedas sin
+vida.
 
 Para cambiar el laberinto, los colores, los enemigos o la cámara, consulta el
 [manual de configuración](MANUAL-CONFIGURACION.md).
@@ -89,6 +91,16 @@ desde arriba.
   que ya había empezado.
 - Ningún ataque daña los muros ni los atraviesa.
 
+## Cofres del tesoro
+
+- Hay **5 cofres** repartidos al azar, separados entre sí y lejos de donde empiezas si hay
+  sitio. Siempre se puede llegar a todos.
+- Se abren solos al acercarte. Verlos de lejos no basta, y en el aire tampoco se abren.
+- No cortan el paso. Abiertos, se quedan con el oro a la vista.
+- «Tesoros 2 de 5» indica los que llevas: arriba a la izquierda en 3D, y en el título de la
+  ventana en 2D.
+- Acabar con los enemigos no termina la partida. Puedes esquivarlos.
+
 ## Enemigos
 
 | | Tú | Cada enemigo |
@@ -125,6 +137,7 @@ personaje y las cifras están en el título de la ventana.
 Arriba a la derecha se va dibujando el laberinto a medida que lo descubres:
 
 - La **flecha azul** eres tú, y apunta hacia donde miras.
+- Los **cuadrados dorados** son los cofres que has visto. Al abrirlos se apagan.
 - Los **puntos rojos** son los enemigos que tienes a la vista. Los que no ves no salen.
 - Lo que ves en ese momento está más claro, y las zonas con antorcha encendida, en tono
   cálido.
@@ -137,15 +150,17 @@ Se quita con `minimapa = no`.
 
 Aparece «Victoria» o «Game Over», con dos opciones:
 
-- **1 - Continuar:** otra partida en el mismo laberinto, con la vida completa, enemigos
-  en sitios nuevos, el mapa a oscuras y las antorchas apagadas.
+- **1 - Continuar:** otra partida en el mismo laberinto, con la vida completa, cofres y
+  enemigos en sitios nuevos, el mapa a oscuras y las antorchas apagadas.
 - **2 - Cerrar programa.**
 
-En 3D también puedes pulsar los botones con el ratón. Si juegas sin enemigos, la partida
-no termina: sales con Esc.
+En 3D también puedes pulsar los botones con el ratón. Si juegas sin cofres, se gana al
+acabar con los enemigos; y si tampoco hay enemigos, la partida no termina: sales con Esc.
 
 ## Consejos
 
+- No hace falta pelear con todos: lo que cuenta son los cofres.
+- Si ves un cofre y no puedes ir ahora, queda marcado en el minimapa.
 - Ataca de lejos: en un pasillo recto, la onda llega antes que ellos.
 - No gastes la onda en un solo enemigo si puedes con él a golpes: tarda en recargarse.
 - Si te persiguen varios en fila, espera a que se alineen y lanza una sola onda.

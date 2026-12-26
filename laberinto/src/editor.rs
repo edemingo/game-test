@@ -352,6 +352,7 @@ impl Editor {
             despejar: false,
             niebla: None,
             antorchas: &[],
+            cofres: &[],
             reloj: 0.0,
             fotograma: (0, 0), // quieto y de frente
             senalado: self.senalado,

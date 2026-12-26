@@ -5,11 +5,12 @@
 
 use crate::accion::Onda;
 use crate::antorchas::Antorcha;
+use crate::cofres::Cofre;
 use crate::combate::Combate;
 use crate::muros::{LINEAS, REPETICION, Textura};
 use crate::niebla::Niebla;
 use crate::personaje::{POR_LADO, Personaje};
-use crate::{Config, Tablero, centro};
+use crate::{Config, Tablero, centro, sentido};
 use eframe::egui::{self, Pos2, Rect};
 use eframe::egui_glow::{CallbackFn, ShaderVersion};
 use eframe::glow::{self, HasContext};
@@ -470,6 +471,63 @@ fn malla_antorchas(
                 let punto = suma(ojo, por(rayo, 1.0 + fondo.min(suelo)));
                 vertice[..3].copy_from_slice(&punto);
             }
+        }
+    }
+    malla
+}
+
+/// Los cofres descubiertos: cerrados, o abiertos con el tesoro a la vista.
+fn malla_cofres(cofres: &[Cofre], niebla: &Niebla) -> Malla {
+    const MADERA: u32 = 0x8D5524;
+    const TAPA: u32 = 0xA0662D;
+    const ORO: u32 = 0xFFC107;
+    let mut malla = Malla::default();
+    for cofre in cofres {
+        let luz = niebla.luz(cofre.hueco);
+        if luz < 0.02 {
+            continue;
+        }
+        let oscuro =
+            |color: u32| u32::from_be_bytes(color.to_be_bytes().map(|c| (c as f32 * luz) as u8));
+        let ([x, z], (dx, dz)) = (cofre.sitio(), sentido(cofre.hacia));
+        let (dx, dz) = (dx as f32, dz as f32);
+        // `lado` va a lo ancho, y `frente`, hacia donde se abre.
+        let mundo = |lado: f32, y: f32, frente: f32| -> V3 {
+            [
+                x + 0.5 + dx * frente + dz * lado,
+                y,
+                z + 0.5 + dz * frente + dx * lado,
+            ]
+        };
+        let mut bloque = |lado: [f32; 2], y: [f32; 2], frente: [f32; 2], color: u32| {
+            let (a, b) = (
+                mundo(lado[0], y[0], frente[0]),
+                mundo(lado[1], y[1], frente[1]),
+            );
+            let min = std::array::from_fn(|i| a[i].min(b[i]));
+            let max = std::array::from_fn(|i| a[i].max(b[i]));
+            malla.caja(min, max, oscuro(color), false, [true; 4]);
+        };
+        // Los herrajes sobresalen un poco de la madera.
+        let herrajes = [[-0.29, -0.23], [0.23, 0.29]];
+        bloque([-0.28, 0.28], [0.0, 0.22], [-0.16, 0.16], MADERA);
+        for lado in herrajes {
+            bloque(lado, [0.0, 0.225], [-0.17, 0.17], ORO);
+        }
+        if cofre.abierto {
+            // La tapa, levantada por detrás, y el oro asomando.
+            bloque([-0.28, 0.28], [0.22, 0.46], [-0.18, -0.12], TAPA);
+            for lado in herrajes {
+                bloque(lado, [0.22, 0.47], [-0.185, -0.11], ORO);
+            }
+            bloque([-0.21, 0.21], [0.2, 0.27], [-0.11, 0.12], 0xFFE082);
+            bloque([-0.1, 0.12], [0.26, 0.32], [-0.08, 0.06], 0xFFF3C0);
+        } else {
+            bloque([-0.28, 0.28], [0.22, 0.34], [-0.16, 0.16], TAPA);
+            for lado in herrajes {
+                bloque(lado, [0.22, 0.35], [-0.17, 0.17], ORO);
+            }
+            bloque([-0.05, 0.05], [0.15, 0.27], [0.15, 0.19], ORO);
         }
     }
     malla
@@ -1179,6 +1237,7 @@ pub struct Vista<'a> {
     /// Lo que se ha descubierto del panel; sin ella se ve todo.
     pub niebla: Option<&'a Niebla>,
     pub antorchas: &'a [Antorcha],
+    pub cofres: &'a [Cofre],
     /// Segundos de partida, para mover las llamas.
     pub reloj: f32,
 }
@@ -1307,6 +1366,9 @@ impl Escena {
             vista.senalado,
         )
         .0;
+        if let Some(niebla) = vista.niebla {
+            movil.extend(malla_cofres(vista.cofres, niebla).0);
+        }
         let antorchas_desde = (movil.len() / POR_VERTICE) as i32;
         if let Some(niebla) = vista.niebla {
             let altura = config.altura_muros as f32;

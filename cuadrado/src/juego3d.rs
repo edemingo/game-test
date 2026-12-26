@@ -393,6 +393,7 @@ impl Juego {
             despejar: true,
             niebla: Some(&self.niebla),
             antorchas: &self.antorchas.lista,
+            cofres: &self.combate.cofres,
             reloj: self.combate.reloj,
         };
         self.escena.dibujar(ui, zona, &vista);
@@ -406,6 +407,7 @@ impl Juego {
                 &self.tablero,
                 &self.niebla,
                 cuadrante,
+                &self.combate.cofres,
                 (self.cubo, self.mirada),
                 (self.combate.enemigos.iter())
                     .filter(a_la_vista)
@@ -488,6 +490,14 @@ impl Juego {
             let texto = format!("Energía {energia:.0} de {ENERGIA:.0}");
             let color = color_energia(self.combate.puede_onda());
             marcador(&pintor, esquina, texto, energia / ENERGIA, color);
+            esquina.y += 42.0;
+        }
+        let total = self.combate.cofres.len();
+        if total > 0 {
+            let texto = format!("Tesoros {} de {total}", self.combate.abiertos());
+            let letra = FontId::proportional(16.0);
+            let oro = Color32::from_rgb(0xFF, 0xD5, 0x4F);
+            pintor.text(esquina, Align2::LEFT_TOP, texto, letra, oro);
         }
     }
 
@@ -570,6 +580,7 @@ mod tests {
             columnas,
             filas,
             enemigos: 0,
+            cofres: 0,
             divisiones: 1,
             ..Config::default()
         };

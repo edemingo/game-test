@@ -1,6 +1,7 @@
-//! Enemigos, vida de cada uno y final de la partida.
+//! Enemigos, tesoros, vida de cada uno y final de la partida.
 
 use crate::accion::{Accion, Tipo};
+use crate::cofres::{Cofre, repartir};
 use crate::personaje::{Personaje, Ritmo, fotograma, fotograma_caida};
 use crate::{
     CUERPO, Config, Hueco, ROSA, Tablero, alcanza, atacar, avanzar, largo, postura, rumbo,
@@ -35,7 +36,7 @@ const ENTRE_GOLPES: f32 = 0.8;
 /// Segundos que parpadea quien recibe un golpe.
 const PARPADEO: f32 = 0.4;
 
-/// Segundos entre la caída del último enemigo y el mensaje, para que se vea caer.
+/// Segundos entre que se consigue el objetivo y el mensaje, para que se vea.
 const CELEBRAR: f32 = 1.0;
 
 /// Cómo ha acabado la partida.
@@ -155,9 +156,11 @@ pub struct Combate {
     /// Segundos de partida, y los que han pasado desde que se acabó.
     pub reloj: f32,
     caido: f32,
-    /// Si ha habido enemigos: sin ellos no hay a quién ganar.
+    /// Hay que abrirlos todos para ganar.
+    pub cofres: Vec<Cofre>,
+    /// Si ha habido enemigos: sin cofres, se gana al acabar con ellos.
     con_enemigos: bool,
-    /// Segundos que lleva sin que quede ninguno vivo.
+    /// Segundos que lleva conseguido el objetivo.
     ganando: f32,
     /// Lo que hay que andar desde cada cuadro hasta el personaje, y dónde estaba.
     camino: Option<(Hueco, Vec<u32>)>,
@@ -190,6 +193,27 @@ impl Combate {
             );
         }
         let lugar = |i: &usize| (i % tablero.columnas, i / tablero.columnas);
+        // Los cofres se barajan aparte: donde hay un enemigo no tiene por qué haber uno.
+        let azar = RandomState::new();
+        let cerca = |i: &usize| camino[*i] < coste(DISTANCIA_INICIAL, tablero);
+        let mut sitios = huecos.clone();
+        sitios.sort_by_cached_key(|i| (cerca(i), azar.hash_one(i)));
+        let sitios: Vec<Hueco> = sitios.iter().map(lugar).collect();
+        // Los de cerca solo se usan si no hay bastantes lejos.
+        let lejos = huecos.iter().filter(|i| !cerca(i)).count();
+        let bastan = if lejos >= config.cofres {
+            lejos
+        } else {
+            sitios.len()
+        };
+        let cofres = repartir(&sitios[..bastan], config.cofres, tablero);
+        if cofres.len() < config.cofres {
+            eprintln!(
+                "aviso: solo caben {} cofres de {}",
+                cofres.len(),
+                config.cofres
+            );
+        }
         let elegidos = huecos.iter().take(config.enemigos).map(lugar);
         Self {
             vida: VIDA_JUGADOR,
@@ -201,6 +225,7 @@ impl Combate {
             parpadeo: 0.0,
             reloj: 0.0,
             caido: 0.0,
+            cofres,
             con_enemigos: config.enemigos > 0 && !huecos.is_empty(),
             ganando: 0.0,
             camino: None,
@@ -217,11 +242,25 @@ impl Combate {
     pub fn resultado(&self) -> Option<Final> {
         if self.vida == 0 {
             Some(Final::Derrota)
-        } else if self.con_enemigos && self.ganando >= CELEBRAR {
+        } else if self.conseguido() && self.ganando >= CELEBRAR {
             Some(Final::Victoria)
         } else {
             None
         }
+    }
+
+    /// Si se han abierto todos los cofres, queden los enemigos que queden. Si se juega sin
+    /// cofres, si se ha acabado con los enemigos.
+    fn conseguido(&self) -> bool {
+        if self.cofres.is_empty() {
+            self.con_enemigos && self.vivos() == 0
+        } else {
+            self.abiertos() == self.cofres.len()
+        }
+    }
+
+    pub fn abiertos(&self) -> usize {
+        self.cofres.iter().filter(|c| c.abierto).count()
     }
 
     pub fn terminada(&self) -> bool {
@@ -252,6 +291,7 @@ impl Combate {
         let quieto = |e: &Enemigo| matches!(e.estado, Estado::Quieto) && e.parpadeo <= 0.0;
         self.parpadeo > 0.0
             || self.vida == 0 && self.caido < 1.0
+            || self.vida > 0 && self.conseguido() && self.ganando < CELEBRAR
             || self.vida > 0 && self.recarga > 0.0 && self.energia < ENERGIA
             || !self.enemigos.iter().all(quieto)
     }
@@ -322,8 +362,20 @@ impl Combate {
         self.enemigos
             .retain(|e| !matches!(e.estado, Estado::Muerto(lleva) if lleva >= DESAPARECE));
 
-        if self.vivos() == 0 {
+        if !en_el_aire {
+            for cofre in &mut self.cofres {
+                cofre.abierto |= cofre.al_lado(jugador, tablero);
+            }
+        }
+        if self.conseguido() {
+            // Con la partida ganada, los que queden ya no hacen nada.
             self.ganando += segundos;
+            for enemigo in self.enemigos.iter_mut().filter(|e| e.vivo()) {
+                enemigo.estado = Estado::Quieto;
+            }
+            return;
+        }
+        if self.vivos() == 0 {
             return;
         }
         let camino = match self.camino.take() {
@@ -483,6 +535,7 @@ mod tests {
         let tablero = Tablero::aleatorio(columnas, filas, 0, (0, 0));
         let config = Config {
             enemigos: 0,
+            cofres: 0,
             ..Config::default()
         };
         let mut combate = Combate::new(&config, &tablero, (0, 0));
@@ -734,6 +787,40 @@ mod tests {
         c.coste_onda = 0.0;
         c.energia = 0.0;
         assert!(c.gastar_onda() && c.gastar_onda());
+    }
+
+    #[test]
+    fn se_gana_al_abrir_todos_los_cofres_aunque_queden_enemigos() {
+        let (_, t) = campo(20, 1, &[]);
+        let config = Config {
+            cofres: 2,
+            enemigos: 1,
+            ..Config::default()
+        };
+        let mut c = Combate::new(&config, &t, (0, 0));
+        let sitios: Vec<_> = c.cofres.iter().map(|c| c.hueco).collect();
+        assert!(sitios.iter().all(|s| s.0 >= 6) && sitios[0] != sitios[1]);
+        let pasar = |c: &mut Combate, sitio, aire| {
+            for _ in 0..100 {
+                c.avanzar(DT, sitio, aire, &t);
+            }
+        };
+        // Acabar con los enemigos no basta.
+        c.enemigos.clear();
+        pasar(&mut c, (0, 0), false);
+        assert_eq!((c.resultado(), c.abiertos()), (None, 0));
+        c.enemigos = vec![Enemigo::new((1, 0))];
+        pasar(&mut c, sitios[0], true);
+        assert_eq!(c.abiertos(), 0, "por el aire no se abre");
+        c.avanzar(DT, sitios[0], false, &t);
+        assert_eq!((c.resultado(), c.abiertos()), (None, 1));
+        c.avanzar(DT, sitios[1], false, &t);
+        assert_eq!((c.resultado(), c.abiertos()), (None, 2));
+        let vida = c.vida;
+        pasar(&mut c, sitios[1], false);
+        assert_eq!(c.resultado(), Some(Final::Victoria));
+        assert_eq!((c.vivos(), c.vida), (1, vida));
+        assert!(!c.activo() || c.energia < ENERGIA);
     }
 
     #[test]

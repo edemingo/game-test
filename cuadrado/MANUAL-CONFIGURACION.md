@@ -83,6 +83,7 @@ muestra la lista de opciones.
 
 | Parámetro | Valores | Por defecto | Qué hace |
 |---|---|---|---|
+| `cofres` | 0 a 100 | 5 | Cofres del tesoro que hay que abrir para ganar |
 | `enemigos` | 0 a 100 | 5 | Enemigos repartidos al azar |
 | `atacantes` | 0 a 100 | 2 | Enemigos que atacan a la vez; con 0 te persiguen sin golpear |
 | `coste-onda` | 0 a 100 | 50 | Energía que gasta cada onda; con 0 es gratis y no hay barra |
@@ -93,6 +94,8 @@ muestra la lista de opciones.
 | `velocidad` | 1 a 60 | 12 | Huecos por segundo con la flecha pulsada |
 | `saltar-muros` | `si`, `no` | `no` | Si el salto pasa por encima de un muro |
 
+- Con `cofres = 0` se gana al acabar con los enemigos. Si tampoco hay enemigos, la partida
+  no termina.
 - En `antorchas`, un número **menor** pone **más**. Las dos paredes de un pasillo
   estrecho comparten la cuenta, y la primera va a mitad de esa distancia: los pasillos
   muy cortos se quedan sin ninguna.
@@ -129,8 +132,8 @@ suelo tenga textura.
 # Más difícil: muchos enemigos y poca vista
 cargo run -- --enemigos 20 --vision 3
 
-# Pasear sin enemigos, con todo el mapa a la vista
-cargo run -- --enemigos 0 --vision 0
+# Pasear sin enemigos ni cofres, con todo el mapa a la vista
+cargo run -- --enemigos 0 --cofres 0 --vision 0
 
 # Muros al azar en un panel pequeño, con huecos de 1.5 cm
 cargo run -- --horizontales 15 --verticales 15 --tamano-hueco 1.5 --bloqueados 60
@@ -179,7 +182,7 @@ cargo run -- --plantilla "nombre.txt"
 
 Para que sea el habitual, ponlo en `cuadrado.conf`: `plantilla = nombre.txt`.
 
-El editor no enseña enemigos, antorchas ni oscuridad: eso solo está en el juego.
+El editor no enseña cofres, enemigos, antorchas ni oscuridad: eso solo está en el juego.
 
 ### A mano
 
@@ -241,6 +244,6 @@ transparente o liso. Las filas se usan así:
 | `no se puede leer la plantilla` | El nombre está mal o el fichero no está en esa carpeta |
 | `queda fuera del panel` | La plantilla tiene muros que no caben en el tamaño elegido |
 | `panel demasiado grande` | Baja `tamano-hueco` o el número de huecos |
-| `solo caben … enemigos` | No hay tantos huecos libres; se ponen los que caben |
+| `solo caben … enemigos` o `cofres` | No hay tantos huecos libres; se ponen los que caben |
 | `huecos libres sin acceso` | El laberinto tiene zonas cerradas; se puede jugar igual |
 | Las teclas no responden | La ventana no tiene el foco: haz clic en ella |

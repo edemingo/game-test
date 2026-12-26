@@ -1,5 +1,6 @@
 //! Mapa pequeño, visto desde arriba, de lo que se ha descubierto del panel.
 
+use crate::cofres::Cofre;
 use crate::niebla::Niebla;
 use crate::{Tablero, hacia};
 use eframe::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2, vec2};
@@ -15,6 +16,9 @@ const MARCO: f32 = 4.0;
 const MURO: [f32; 3] = [176.0, 168.0, 152.0];
 const SUELO: [f32; 3] = [84.0, 66.0, 52.0];
 const PERSONAJE: Color32 = Color32::from_rgb(0x4F, 0xC3, 0xF7);
+const COFRE: Color32 = Color32::from_rgb(0xFF, 0xC1, 0x07);
+/// El que ya está abierto.
+const VACIO: Color32 = Color32::from_rgb(0x8A, 0x72, 0x30);
 const ENEMIGO: Color32 = Color32::from_rgb(0xE5, 0x39, 0x35);
 
 /// Lugar que ocupa el mapa en la ventana. Gira con la cámara, a cuartos de vuelta, para
@@ -82,12 +86,14 @@ impl Plano {
 
 /// Dibuja el mapa arriba a la derecha. Las posiciones van en huecos, y los números enteros
 /// son el centro de cada uno.
+#[allow(clippy::too_many_arguments)]
 pub fn dibujar(
     pintor: &Painter,
     ventana: Rect,
     tablero: &Tablero,
     niebla: &Niebla,
     cuadrante: usize,
+    cofres: &[Cofre],
     (personaje, mirada): ([f32; 2], Key),
     enemigos: impl Iterator<Item = [f32; 2]>,
 ) {
@@ -101,6 +107,12 @@ pub fn dibujar(
     let ver = |[x, y]: [f32; 2]| plano.punto(x + 0.5, y + 0.5);
     // En un panel grande los huecos son diminutos: las señales no bajan de este tamaño.
     let radio = (plano.hueco * 0.35).clamp(2.5, 6.0);
+    for cofre in cofres.iter().filter(|c| niebla.luz(c.hueco) > 0.02) {
+        let (x, y) = cofre.hueco;
+        let marca = Rect::from_center_size(ver([x as f32, y as f32]), Vec2::splat(radio * 2.0));
+        pintor.rect_filled(marca.expand(1.0), 0.0, Color32::BLACK);
+        pintor.rect_filled(marca, 0.0, if cofre.abierto { VACIO } else { COFRE });
+    }
     for enemigo in enemigos {
         pintor.circle_filled(ver(enemigo), radio, ENEMIGO);
     }
